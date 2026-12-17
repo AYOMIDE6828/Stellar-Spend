@@ -230,8 +230,8 @@ fn init_emits_event_with_admin_address() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("init"),
-        t.admin.clone(),
+        symbol_short!("admin_ini"),
+        (t.admin.clone(), t.env.ledger().timestamp()),
     );
 }
 
@@ -250,8 +250,8 @@ fn pause_emits_event_with_reason() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("pause"),
-        reason,
+        symbol_short!("cntr_pau"),
+        (t.admin.clone(), reason, t.env.ledger().timestamp()),
     );
 }
 
@@ -265,7 +265,13 @@ fn unpause_emits_event() {
     let all_events = t.env.events().all();
     let event = all_events.get(0).unwrap();
 
-    assert_event(event, &t.contract_id, &t.env, symbol_short!("unpause"), ());
+    assert_event(
+        event,
+        &t.contract_id,
+        &t.env,
+        symbol_short!("cntr_unp"),
+        (t.admin.clone(), t.env.ledger().timestamp()),
+    );
 }
 
 #[test]
@@ -296,8 +302,8 @@ fn migrate_emits_event_with_from_and_to_schema_versions() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("migrate"),
-        (1u32, SCHEMA_VERSION),
+        symbol_short!("cntr_mig"),
+        (1u32, SCHEMA_VERSION, t.env.ledger().timestamp()),
     );
 }
 

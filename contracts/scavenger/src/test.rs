@@ -537,6 +537,41 @@ fn upgrade_requires_admin_authorisation() {
     );
 }
 
+// ── Event emission (issue #1642) ─────────────────────────────────────────────
+
+#[test]
+fn init_emits_event_with_admin_address() {
+    let t = ScavengerTest::registered();
+    t.client().init(&t.admin);
+
+    let events = t.env.events().all();
+    assert_eq!(events.len(), 1);
+    assert_event(
+        events.get(0).unwrap(),
+        &t.contract_id,
+        &t.env,
+        symbol_short!("init"),
+        t.admin.clone(),
+    );
+}
+
+#[test]
+fn rejected_pause_attempt_emits_no_event() {
+    let t = ScavengerTest::setup();
+    t.env.mock_auths(&[]);
+
+    assert!(t
+        .client()
+        .try_pause(&soroban_sdk::String::from_str(&t.env, "incident"))
+        .is_err());
+    assert_eq!(
+        t.env.events().all().len(),
+        0,
+        "a rejected state change must not publish an event"
+    );
+    assert!(!t.client().is_paused());
+}
+
 // ── Negative auth per mutator (issue #1641) ──────────────────────────────────
 
 #[test]
