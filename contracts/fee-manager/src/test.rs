@@ -436,6 +436,60 @@ fn calculate_default_fee_reports_overflow() {
     );
 }
 
+// ── Checked arithmetic boundaries (issue #1644) ──────────────────────────────
+
+#[test]
+fn calculate_fee_accepts_the_largest_amount_that_cannot_overflow() {
+    let t = FeeManagerTest::setup();
+    // amount * 10_000 is the widest intermediate product; the largest amount
+    // whose product still fits in i128 must succeed at 100%.
+    let largest_safe = i128::MAX / (MAX_BASIS_POINTS as i128);
+    assert_eq!(
+        t.client().calculate_fee(&largest_safe, &MAX_BASIS_POINTS),
+        largest_safe
+    );
+}
+
+#[test]
+fn calculate_fee_rejects_the_first_amount_past_the_overflow_edge() {
+    let t = FeeManagerTest::setup();
+    let first_unsafe = i128::MAX / (MAX_BASIS_POINTS as i128) + 1;
+    assert_eq!(
+        t.client()
+            .try_calculate_fee(&first_unsafe, &MAX_BASIS_POINTS),
+        Err(Ok(ContractError::Overflow))
+    );
+}
+
+#[test]
+fn calculate_fee_zero_rate_is_zero_even_at_the_amount_ceiling() {
+    let t = FeeManagerTest::setup();
+    assert_eq!(t.client().calculate_fee(&i128::MAX, &0), 0);
+}
+
+#[test]
+fn calculate_fee_rate_boundary_is_exactly_one_hundred_percent() {
+    let t = FeeManagerTest::setup();
+    assert_eq!(t.client().calculate_fee(&10_000, &MAX_BASIS_POINTS), 10_000);
+    assert_eq!(
+        t.client()
+            .try_calculate_fee(&10_000, &(MAX_BASIS_POINTS + 1)),
+        Err(Ok(ContractError::InvalidInput))
+    );
+}
+
+#[test]
+fn calculate_default_fee_rejects_an_amount_past_the_overflow_edge() {
+    let t = FeeManagerTest::setup();
+    t.client().set_default_rate(&MAX_DEFAULT_FEE_BP);
+    // The overflow edge is set by the rate in use, not by 100%.
+    let first_unsafe = i128::MAX / (MAX_DEFAULT_FEE_BP as i128) + 1;
+    assert_eq!(
+        t.client().try_calculate_default_fee(&first_unsafe),
+        Err(Ok(ContractError::Overflow))
+    );
+}
+
 // ── Negative auth per mutator (issue #1641) ──────────────────────────────────
 
 #[test]
