@@ -572,6 +572,42 @@ fn rejected_pause_attempt_emits_no_event() {
     assert!(!t.client().is_paused());
 }
 
+// ── Storage TTL management (issue #1643) ─────────────────────────────────────
+
+/// Ledgers to advance so that the remaining instance TTL falls below the
+/// bump threshold but the storage has not yet expired.
+const ADVANCE_PAST_THRESHOLD: u32 = crate::INSTANCE_TTL_EXTEND_TO
+    - crate::INSTANCE_TTL_THRESHOLD
+    + 1_000;
+
+#[test]
+fn instance_storage_expires_without_a_state_change_past_its_extension() {
+    let t = ScavengerTest::setup();
+    t.advance_ledgers(crate::INSTANCE_TTL_EXTEND_TO + 1);
+
+    assert!(
+        t.client().try_get_entry(&0).is_err(),
+        "instance storage must expire when nothing extends its TTL"
+    );
+}
+
+#[test]
+fn state_changes_extend_instance_ttl_so_entries_stay_readable() {
+    let t = ScavengerTest::setup();
+    let first = t.register(100);
+
+    // Past the threshold: the next state change must re-extend the TTL.
+    t.advance_ledgers(ADVANCE_PAST_THRESHOLD);
+    let second = t.register(200);
+
+    // Together these advances exceed one full extension window, so the
+    // entries are only readable if the second register bumped the TTL.
+    t.advance_ledgers(ADVANCE_PAST_THRESHOLD);
+
+    assert_eq!(t.client().get_entry(&first).amount, 100);
+    assert_eq!(t.client().get_entry(&second).amount, 200);
+}
+
 // ── Negative auth per mutator (issue #1641) ──────────────────────────────────
 
 #[test]
