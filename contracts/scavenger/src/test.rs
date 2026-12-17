@@ -536,3 +536,34 @@ fn upgrade_requires_admin_authorisation() {
         "upgrade must be rejected when a non-admin calls it"
     );
 }
+
+// ── Negative auth per mutator (issue #1641) ──────────────────────────────────
+
+#[test]
+fn approve_sweep_requires_admin_authorisation() {
+    let t = ScavengerTest::setup();
+    let id = t.register(100);
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_approve_sweep(&id).is_err());
+    assert_eq!(t.client().get_entry(&id).status, SweepStatus::Pending);
+}
+
+#[test]
+fn reject_sweep_requires_admin_authorisation() {
+    let t = ScavengerTest::setup();
+    let id = t.register(100);
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_reject_sweep(&id).is_err());
+    assert_eq!(t.client().get_entry(&id).status, SweepStatus::Pending);
+}
+
+#[test]
+fn register_requires_operator_authorisation() {
+    let t = ScavengerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t
+        .client()
+        .try_register(&t.operator, &t.asset, &100, &t.destination)
+        .is_err());
+    assert!(t.client().try_get_entry(&0).is_err(), "no entry may be written");
+}

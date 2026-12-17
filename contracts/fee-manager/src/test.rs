@@ -429,3 +429,46 @@ fn calculate_default_fee_reports_overflow() {
         Err(Ok(ContractError::Overflow))
     );
 }
+
+// ── Negative auth per mutator (issue #1641) ──────────────────────────────────
+
+#[test]
+fn init_requires_the_admin_to_authorise() {
+    let t = FeeManagerTest::registered();
+    t.env.mock_auths(&[]);
+    assert!(t
+        .client()
+        .try_init(&t.admin, &DEFAULT_TEST_FEE_BP)
+        .is_err());
+}
+
+#[test]
+fn unpause_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup_paused();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_unpause().is_err());
+    assert!(t.client().is_paused(), "a rejected unpause must leave the flag set");
+}
+
+#[test]
+fn set_default_rate_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_set_default_rate(&100).is_err());
+    assert_eq!(t.client().default_rate(), DEFAULT_TEST_FEE_BP);
+}
+
+#[test]
+fn upgrade_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    let hash = soroban_sdk::BytesN::from_array(&t.env, &[0u8; 32]);
+    assert!(t.client().try_upgrade(&hash).is_err());
+}
+
+#[test]
+fn migrate_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_migrate().is_err());
+}
