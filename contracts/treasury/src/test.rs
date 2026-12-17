@@ -775,3 +775,55 @@ fn set_withdraw_limit_rejects_negative_values() {
         Err(Ok(ContractError::InvalidAmount))
     );
 }
+
+#[test]
+fn reserved_funds_cannot_cover_an_overdraft() {
+    let t = TreasuryTest::setup();
+    let client = t.client();
+    client.deposit(&100);
+    client.reserve(&75);
+    let before = client.get_state();
+    assert_eq!(before.available, 25);
+
+    assert_eq!(client.try_withdraw(&26), Err(Ok(ContractError::InsufficientBalance)));
+    assert_eq!(client.get_state(), before);
+    assert_eq!(client.try_release_reserved(&76), Err(Ok(ContractError::InsufficientBalance)));
+    assert_eq!(client.get_state(), before);
+
+    assert_eq!(client.withdraw(&25), 75);
+    let state = client.get_state();
+    assert_eq!(state.available, 0);
+    assert_eq!(state.reserved, state.total_balance);
+}
+
+#[test]
+fn reconcile_ledger_with_one_asset_in_a_multi_asset_account() {
+    use soroban_sdk::token::{Client, StellarAssetClient};
+
+    let t = TreasuryTest::setup();
+    let client = t.client();
+    let asset = t.env.register_stellar_asset_contract_v2(t.admin.clone()).address();
+    let other = t.env.register_stellar_asset_contract_v2(t.outsider.clone()).address();
+    let token = Client::new(&t.env, &asset);
+    let unrelated = Client::new(&t.env, &other);
+
+    // The amount-only treasury API requires the caller to pair transfers with ledger updates.
+    StellarAssetClient::new(&t.env, &asset).mint(&t.outsider, &100);
+    token.transfer(&t.outsider, &t.contract_id, &100);
+    client.deposit(&100);
+    client.reserve(&40);
+    StellarAssetClient::new(&t.env, &other).mint(&t.contract_id, &500);
+
+    let reconcile = || {
+        let state = client.get_state();
+        assert_eq!(state.total_balance, token.balance(&t.contract_id));
+        assert_eq!(state.available + state.reserved, state.total_balance);
+        assert_eq!(unrelated.balance(&t.contract_id), 500);
+    };
+    reconcile();
+    assert_eq!(client.try_withdraw(&101), Err(Ok(ContractError::InsufficientBalance)));
+    reconcile();
+    assert_eq!(client.withdraw(&60), 40);
+    token.transfer(&t.contract_id, &t.outsider, &60);
+    reconcile();
+}
