@@ -19,9 +19,33 @@ testutils = ["soroban-sdk/testutils"]
 crate-type = ["cdylib", "rlib"]
 
 [[test]]
+name = "create_validation"
+path = "tests/create_validation.rs"
+
+[[test]]
 name = "dispute"
 path = "tests/dispute.rs"
 
 [[test]]
+name = "dispute_refund_hardening"
+path = "tests/dispute_refund_hardening.rs"
+
+[[test]]
+name = "fuzz_amount"
+path = "tests/fuzz_amount.rs"
+
+[[test]]
 name = "network_integration"
 path = "tests/network_integration.rs"
+
+[[test]]
+name = "state_machine"
+path = "tests/state_machine.rs"
+
+[[test]]
+name = "unauthorized"
+path = "tests/unauthorized.rs"
+
+[[test]]
+name = "upgrade"
+path = "tests/upgrade.rs"

@@ -17,3 +17,15 @@ testutils = ["soroban-sdk/testutils"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[[test]]
+name = "balance_properties"
+path = "tests/balance_properties.rs"
+
+[[test]]
+name = "unauthorized"
+path = "tests/unauthorized.rs"
+
+[[test]]
+name = "upgrade"
+path = "tests/upgrade.rs"
