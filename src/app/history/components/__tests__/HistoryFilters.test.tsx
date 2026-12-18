@@ -64,3 +64,10 @@ describe('HistoryFilters', () => {
     expect(onSaveCurrentView).toHaveBeenCalled();
   });
 });
+
+it('distinguishes both bounds of each filter range by accessible name', () => {
+  setup();
+  for (const name of ['Filter from date', 'Filter to date', 'Minimum amount', 'Maximum amount']) {
+    expect(screen.getByLabelText(name)).toHaveAccessibleName(name);
+  }
+});

@@ -223,3 +223,18 @@ describe('spot-checks on specific topics', () => {
     expect(topic?.content).toContain('cannot be reversed');
   });
 });
+
+describe('searchable topic data', () => {
+  it.each([
+    { phrase: '0.70 USDC', ids: ['getting-started', 'faq-minimum'] },
+    { phrase: 'seed phrase', ids: ['security'] },
+    { phrase: 'where fees', ids: ['faq-fees-deducted'] },
+  ])('preserves matches in display order for "$phrase"', ({ phrase, ids }) => {
+    const matches = HELP_TOPICS.filter(({ title, content, keywords = [] }) =>
+      [title, content, ...keywords].some((field) =>
+        field.toLowerCase().includes(phrase.toLowerCase()),
+      ),
+    );
+    expect(matches.map(({ id }) => id)).toEqual(ids);
+  });
+});

@@ -58,3 +58,26 @@ describe('HistoryPagination', () => {
     expect(screen.getByLabelText('Next page')).toBeDisabled();
   });
 });
+
+it('updates the same live region when filtering reduces or empties the last page', () => {
+  const props = {
+    page: 3,
+    pageSize: 25,
+    totalItems: 60,
+    onPageChange: vi.fn(),
+    onPageSizeChange: vi.fn(),
+  };
+  const { rerender } = render(<HistoryPagination {...props} />);
+  const range = screen.getByText('51–60 of 60');
+  expect(range).toHaveAttribute('aria-live', 'polite');
+  expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('25');
+
+  rerender(<HistoryPagination {...props} totalItems={28} />);
+  expect(range).toHaveTextContent('26–28 of 28');
+  expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+
+  rerender(<HistoryPagination {...props} totalItems={0} />);
+  expect(range).toBeInTheDocument();
+  expect(range).toHaveTextContent('0–0 of 0');
+});
