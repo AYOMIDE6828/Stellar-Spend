@@ -39,7 +39,7 @@ the affected values in place:
 |----------|----------------|------------------------------------------|
 | escrow | `Admin`, `Timeout`, `Deposits: Map<u64, EscrowDeposit>`, `NextId`, `Schema`, `Lock` | v1 `EscrowDeposit` records gain `fee_bps`, defaulting to `0`; ids, amounts, addresses, timestamps, timeout, and settlement flags are preserved |
 | fee-manager | `Admin`, `Paused`, `DefaultRate`, `Schema` | v1 had no `DefaultRate`; migration backfills 50 basis points and preserves pause state |
-| treasury | `Admin`, `Treasury`, `FeeSchedule: Map<u64, u32>`, `TotalCollected`, `Schema` | v1 adds `TotalCollected`; v2 converts fee thresholds from `i128` to `u64`; schedules, treasury address, and totals are preserved |
+| treasury | `Admin`, `Treasury`, `FeeSchedule: Map<u64, u32>`, `TotalCollected`, `State` (schema v4: balance ledger, previously the string key `"state"`), `Lock` (schema v4: reentrancy guard), `Schema` | v1 adds `TotalCollected`; v2 converts fee thresholds from `i128` to `u64`; v3→v4 relocates the balance ledger to the `State` key and seeds `Lock`; schedules, treasury address, ledger values, and totals are preserved |
 | multisig-authority | `admin`, `signers`, `threshold`, `hv_limit`, `proposals: Map<String, Proposal>`, `schema` | v1 `Proposal` records gain `expires_at`, derived from the existing `created_at`; signatures and execution state are preserved |
 
 Each integration suite seeds genuine legacy-shaped values, verifies normal
@@ -93,6 +93,27 @@ still readable and semantically unchanged — rather than a synthetic shortcut.
 
 Run per-contract: `cargo test -p escrow --test upgrade` (and similarly for
 `fee-manager`, `treasury`, `multisig-authority`).
+
+### Authorization, reentrancy and fund-conservation suites (issues #1657-#1659)
+
+The workspace threat model lives in [`THREAT_MODEL.md`](THREAT_MODEL.md), with a
+per-contract `SECURITY_REVIEW.md` beside each crate. Its fixes are pinned by:
+
+- `treasury/tests/authorization_and_reentrancy.rs` — admin gating on every
+  ledger-debiting entrypoint, permissionless intake, the schema v4
+  `DataKey::Lock` guard (held-lock rejection plus release on success and error
+  paths), and schema guards on the previously unguarded ledger entrypoints.
+- `escrow/tests/dispute_authorization.rs` — dispute resolution restricted to
+  the settlement authority, initiator authorization, and dispute-string bounds.
+- `escrow/tests/fee_conservation_properties.rs` and
+  `fee-manager/tests/fee_conservation_properties.rs` — proptest and fixed-seed
+  sweeps asserting conservation of funds (`fee + net == amount`) across the
+  deposit/release/refund and fee-quote paths. Seeds replay with
+  `PROPTEST_SEED=<seed>`.
+- `escrow/tests/cross_contract_flows.rs` — escrow, fee-manager and treasury
+  registered in one `Env` alongside a mock token contract; release, refund,
+  fee-collection, batch-collection, deposit/reserve/withdraw/route flows assert
+  that token balances and contract ledgers reconcile end to end.
 
 ## Architecture Decision Records
 

@@ -78,6 +78,18 @@ of this review.
 
 ## Follow-up issues to file
 
+- Escrow's `DisputeHandler::authorize_resolver` privilege check
+  (finding #2) **landed in issue #1659**: a resolver must now be the stored
+  settlement authority, not merely an address that can authorize itself.
+  `create_dispute` also authorizes the initiator and bounds `reason`/
+  `evidence` at 128 bytes. Tests live in `tests/dispute_authorization.rs`.
+- Dispute outcomes still drive fund movement off-chain by design (finding #3,
+  escrow's documented scope limitation); the dispute→resolution→settlement
+  choreography is reconciled end to end against a mock token in
+  `tests/cross_contract_flows.rs` (issue #1658).
+- The `format!`/string-key concern (finding #4) no longer applies: disputes
+  are stored under the `DataKey::Disputes` map key.
+
 - File a P0 issue: "escrow dispute resolution has no arbitrator check —
   any address can resolve disputes in its own favor" (finding #2).
 - File a P0 issue: "escrow dispute resolution doesn't release or refund the

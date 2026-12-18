@@ -22,6 +22,7 @@ import {
   SCAVENGER_SCHEMA_VERSION,
   WORKSPACE_CONTRACTS,
 } from '../generated-bindings';
+import type { MultisigProposal, TreasuryState } from '../generated-bindings';
 
 // ── ContractError enum ────────────────────────────────────────────────────────
 
@@ -89,12 +90,12 @@ describe('schema version constants', () => {
     expect(FEE_MANAGER_SCHEMA_VERSION).toBe(2);
   });
 
-  it('MultisigAuthority schema version is 1', () => {
-    expect(MULTISIG_AUTHORITY_SCHEMA_VERSION).toBe(1);
+  it('MultisigAuthority schema version is 2', () => {
+    expect(MULTISIG_AUTHORITY_SCHEMA_VERSION).toBe(2);
   });
 
-  it('Treasury schema version is 1', () => {
-    expect(TREASURY_SCHEMA_VERSION).toBe(1);
+  it('Treasury schema version is 4', () => {
+    expect(TREASURY_SCHEMA_VERSION).toBe(4);
   });
 
   it('Scavenger schema version is 1', () => {
@@ -131,6 +132,15 @@ describe('FeeManagerEntrypoint', () => {
   it('SetDefaultRate maps to set_default_rate', () => {
     expect(FeeManagerEntrypoint.SetDefaultRate).toBe('set_default_rate');
   });
+
+  it('Version maps to version', () => {
+    expect(FeeManagerEntrypoint.Version).toBe('version');
+  });
+
+  it('contains no duplicate values', () => {
+    const vals = Object.values(FeeManagerEntrypoint);
+    expect(new Set(vals).size).toBe(vals.length);
+  });
 });
 
 describe('ScavengerEntrypoint', () => {
@@ -156,11 +166,77 @@ describe('MultisigAuthorityEntrypoint', () => {
   it('Propose maps to propose', () => {
     expect(MultisigAuthorityEntrypoint.Propose).toBe('propose');
   });
+
+  it('AddSigner maps to add_signer', () => {
+    expect(MultisigAuthorityEntrypoint.AddSigner).toBe('add_signer');
+  });
+
+  it('SetHighValueLimit maps to set_high_value_limit', () => {
+    expect(MultisigAuthorityEntrypoint.SetHighValueLimit).toBe('set_high_value_limit');
+  });
+
+  it('Migrate maps to migrate', () => {
+    expect(MultisigAuthorityEntrypoint.Migrate).toBe('migrate');
+  });
+
+  it('contains no duplicate values', () => {
+    const vals = Object.values(MultisigAuthorityEntrypoint);
+    expect(new Set(vals).size).toBe(vals.length);
+  });
 });
 
 describe('TreasuryEntrypoint', () => {
   it('Withdraw maps to withdraw', () => {
     expect(TreasuryEntrypoint.Withdraw).toBe('withdraw');
+  });
+
+  it('Initialize maps to initialize', () => {
+    expect(TreasuryEntrypoint.Initialize).toBe('initialize');
+  });
+
+  it('GetState maps to get_state', () => {
+    expect(TreasuryEntrypoint.GetState).toBe('get_state');
+  });
+
+  it('CollectFee maps to collect_fee', () => {
+    expect(TreasuryEntrypoint.CollectFee).toBe('collect_fee');
+  });
+
+  it('RouteToTreasury maps to route_to_treasury', () => {
+    expect(TreasuryEntrypoint.RouteToTreasury).toBe('route_to_treasury');
+  });
+
+  it('contains no duplicate values', () => {
+    const vals = Object.values(TreasuryEntrypoint);
+    expect(new Set(vals).size).toBe(vals.length);
+  });
+});
+
+// ── Shared record interfaces ──────────────────────────────────────────────────
+
+describe('shared record interfaces', () => {
+  it('TreasuryState exposes the ledger fields the schema v4 contract returns', () => {
+    const state: TreasuryState = {
+      totalBalance: 10n,
+      reserved: 4n,
+      available: 6n,
+    };
+    expect(state.totalBalance - state.reserved).toBe(state.available);
+  });
+
+  it('MultisigProposal mirrors the schema v2 Rust record', () => {
+    const proposal: MultisigProposal = {
+      id: 'treasury-fee-update',
+      description: 'Update fee schedule',
+      target: 'GABC',
+      value: 0n,
+      signatures: ['G1', 'G2'],
+      executed: false,
+      createdAt: 1_000,
+      expiresAt: 121_960,
+    };
+    expect(proposal.signatures).toHaveLength(2);
+    expect(proposal.expiresAt).toBeGreaterThan(proposal.createdAt);
   });
 });
 
