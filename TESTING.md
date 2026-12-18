@@ -6,12 +6,61 @@ This document covers how to write and run tests for Stellar-Spend.
 
 ## Table of Contents
 
-1. [Running Tests](#running-tests)
-2. [Unit Testing](#unit-testing)
-3. [Integration Testing](#integration-testing)
-4. [E2E Testing with Playwright](#e2e-testing-with-playwright)
-5. [Test Coverage](#test-coverage)
-6. [Mocking Strategies](#mocking-strategies)
+1. [Test Directory Layout](#test-directory-layout)
+2. [Running Tests](#running-tests)
+3. [Unit Testing](#unit-testing)
+4. [Integration Testing](#integration-testing)
+5. [E2E Testing with Playwright](#e2e-testing-with-playwright)
+6. [Test Coverage](#test-coverage)
+7. [Mocking Strategies](#mocking-strategies)
+
+---
+
+## Test Directory Layout
+
+Stellar-Spend uses **three test directories**, each with a distinct purpose. Do not create a fourth; place every new test file in one of these three.
+
+| Directory      | Purpose                                                                       | Included by Vitest |
+| -------------- | ----------------------------------------------------------------------------- | ------------------ |
+| `src/test/`    | Unit and integration tests for application code (`src/lib/`, `src/app/api/`) | ✅ `unit` project  |
+| `tests/`       | Offline structural tests: migration linting, documentation acceptance         | ✅ `unit` project  |
+| `__tests__/`   | Quality-gate tests that audit the project itself (config, naming, deps)       | ✅ `unit` project  |
+
+### Detailed conventions
+
+#### `src/test/` — application tests
+
+This is the primary test directory. All tests that exercise application code live here.
+
+| Sub-path                    | What goes here                                              |
+| --------------------------- | ----------------------------------------------------------- |
+| `src/test/*.test.ts(x)`     | Unit tests for components, hooks, utilities, and API routes |
+| `src/test/integration/`     | Integration tests that call route handlers end-to-end       |
+| `src/test/mocks/`           | Shared MSW server, handlers, and mock service utilities     |
+| `src/test/fixtures/`        | Static JSON fixtures consumed by MSW handlers and tests     |
+| `src/test/factories/`       | Typed, seedable data factories (transaction, quote, user)   |
+| `src/test/snapshots/`       | Snapshot tests and their `.snap` files                      |
+
+Tests that are collocated with source files (`src/lib/**/*.test.ts`) are also picked up by Vitest and are preferred for library modules.
+
+#### `tests/` — structural tests
+
+Tests that verify non-application artifacts: database migration files, documentation completeness, and OpenAPI spec integrity. These tests import no production source code; they read files from disk and assert structure.
+
+#### `__tests__/quality/` — quality gates
+
+Automated policy checks: dependency pinning, ESLint config completeness, naming conventions. See [`__tests__/quality/README.md`](./__tests__/quality/README.md) for details.
+
+### Where to put a new test file
+
+| I am testing…                                        | Put it in…                                      |
+| ---------------------------------------------------- | ----------------------------------------------- |
+| A `src/lib/` utility function                        | Collocated: `src/lib/my-util.test.ts`           |
+| A `src/app/api/` route handler                       | `src/test/my-route.test.ts`                     |
+| Multiple modules working together via a route        | `src/test/integration/my.integration.test.ts`   |
+| A React component                                    | `src/test/MyComponent.test.tsx`                 |
+| A database migration file                            | `tests/migrations/my-migration.test.ts`         |
+| A project policy (config, naming, dependency rules)  | `__tests__/quality/my-policy.test.ts`           |
 
 ---
 

@@ -35,24 +35,14 @@ export default defineConfig({
       reporter: ['text', 'json', 'json-summary', 'html'],
       all: true,
       thresholds: {
+        // Global thresholds — every file must meet these minimums
         lines: 85,
         functions: 85,
         branches: 85,
         statements: 85,
         perFile: true,
         autoUpdate: false,
-      },
-      perFile: {
-        lines: 85,
-        functions: 85,
-        branches: 85,
-        statements: 85,
-      },
-      thresholdsForFile: {
-        lines: 85,
-        functions: 85,
-        branches: 85,
-        statements: 85,
+
         // Shared validation helpers extracted from form components
         'src/lib/validation/**': {
           lines: 85,
@@ -80,7 +70,7 @@ export default defineConfig({
           branches: 80,
           statements: 85,
         },
-        // Higher thresholds for security-critical modules
+        // Payment-critical modules
         'src/lib/offramp/**': {
           lines: 85,
           functions: 85,
@@ -93,20 +83,21 @@ export default defineConfig({
           branches: 80,
           statements: 85,
         },
+        // Security-critical modules — higher bar
         'src/lib/auth/**': {
           lines: 90,
           functions: 90,
           branches: 85,
           statements: 90,
         },
+        // API route handlers — slightly lower branch threshold (many guard clauses)
         'src/app/api/**': {
           lines: 80,
           functions: 80,
           branches: 75,
           statements: 80,
         },
-        // Shared components (offline handling, i18n, constants) must stay well covered
-        // Contexts, hooks and components touched by the a11y/context refactors
+        // Contexts, hooks and components
         'src/contexts/**': {
           lines: 85,
           functions: 85,
