@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { globalContainer, SERVICE_KEYS } from '@/lib/di';
 
 vi.mock('@/lib/cache', () => ({
   getCachedQuote: (
@@ -34,9 +35,15 @@ const validBody = {
 };
 
 describe('POST /api/onramp/quote', () => {
+  beforeEach(() => {
+    getQuoteMock.mockClear();
+    vi.mocked(globalContainer.resolve).mockClear();
+  });
+
   it('rejects a zero fiatAmount', async () => {
     const res = await POST(makeRequest({ ...validBody, fiatAmount: '0' }));
     expect(res.status).toBe(400);
+    expect(globalContainer.resolve).not.toHaveBeenCalled();
   });
 
   it('rejects a non-numeric fiatAmount', async () => {
@@ -53,6 +60,7 @@ describe('POST /api/onramp/quote', () => {
   it('rejects an unsupported currency', async () => {
     const res = await POST(makeRequest({ ...validBody, fiatCurrency: 'ZZZ' }));
     expect(res.status).toBe(400);
+    expect(globalContainer.resolve).not.toHaveBeenCalled();
   });
 
   it('rejects malformed JSON', async () => {
@@ -70,5 +78,20 @@ describe('POST /api/onramp/quote', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.destinationAmount).toBe('100');
+    expect(globalContainer.resolve).toHaveBeenCalledExactlyOnceWith(SERVICE_KEYS.ONRAMP_SERVICE);
+    expect(getQuoteMock).toHaveBeenCalledExactlyOnceWith({
+      fiatAmount: '100',
+      fiatCurrency: 'NGN',
+      destinationToken: 'USDC',
+      destinationAddress: 'GA...DEST',
+      provider: undefined,
+    });
+  });
+
+  it('forwards an optional provider to the injected service', async () => {
+    const res = await POST(makeRequest({ ...validBody, provider: 'paycrest' }));
+
+    expect(res.status).toBe(200);
+    expect(getQuoteMock).toHaveBeenCalledWith(expect.objectContaining({ provider: 'paycrest' }));
   });
 });
