@@ -775,3 +775,92 @@ fn set_withdraw_limit_rejects_negative_values() {
         Err(Ok(ContractError::InvalidAmount))
     );
 }
+
+#[test]
+fn reserved_funds_cannot_cover_an_overdraft() {
+    let t = TreasuryTest::setup();
+    let client = t.client();
+    client.deposit(&100);
+    client.reserve(&75);
+    let before = client.get_state();
+    assert_eq!(before.available, 25);
+
+    assert_eq!(client.try_withdraw(&26), Err(Ok(ContractError::InsufficientBalance)));
+    assert_eq!(client.get_state(), before);
+    assert_eq!(client.try_release_reserved(&76), Err(Ok(ContractError::InsufficientBalance)));
+    assert_eq!(client.get_state(), before);
+
+    assert_eq!(client.withdraw(&25), 75);
+    let state = client.get_state();
+    assert_eq!(state.available, 0);
+    assert_eq!(state.reserved, state.total_balance);
+}
+
+#[test]
+fn reconcile_ledger_with_one_asset_in_a_multi_asset_account() {
+    use soroban_sdk::token::{Client, StellarAssetClient};
+
+    let t = TreasuryTest::setup();
+    let client = t.client();
+    let asset = t.env.register_stellar_asset_contract_v2(t.admin.clone()).address();
+    let other = t.env.register_stellar_asset_contract_v2(t.outsider.clone()).address();
+    let token = Client::new(&t.env, &asset);
+    let unrelated = Client::new(&t.env, &other);
+
+    // The amount-only treasury API requires the caller to pair transfers with ledger updates.
+    StellarAssetClient::new(&t.env, &asset).mint(&t.outsider, &100);
+    token.transfer(&t.outsider, &t.contract_id, &100);
+    client.deposit(&100);
+    client.reserve(&40);
+    StellarAssetClient::new(&t.env, &other).mint(&t.contract_id, &500);
+
+    let reconcile = || {
+        let state = client.get_state();
+        assert_eq!(state.total_balance, token.balance(&t.contract_id));
+        assert_eq!(state.available + state.reserved, state.total_balance);
+        assert_eq!(unrelated.balance(&t.contract_id), 500);
+    };
+    reconcile();
+    assert_eq!(client.try_withdraw(&101), Err(Ok(ContractError::InsufficientBalance)));
+    reconcile();
+    assert_eq!(client.withdraw(&60), 40);
+    token.transfer(&t.contract_id, &t.outsider, &60);
+    reconcile();
+}
+
+#[test]
+fn treasury_entrypoints_preserve_wire_names_arguments_and_results() {
+    use soroban_sdk::{IntoVal, Symbol};
+
+    // Invoke by wire name so regenerating the Rust client cannot hide an ABI change.
+    let t = TreasuryTest::registered();
+    let env = &t.env;
+    let id = &t.contract_id;
+    env.invoke_contract::<()>(
+        id,
+        &Symbol::new(env, "initialize"),
+        (t.admin.clone(),).into_val(env),
+    );
+    env.invoke_contract::<()>(
+        id,
+        &Symbol::new(env, "set_withdraw_limit"),
+        (30_i128,).into_val(env),
+    );
+    let limit: Option<i128> =
+        env.invoke_contract(id, &Symbol::new(env, "get_withdraw_limit"), Vec::new(env));
+    assert_eq!(limit, Some(30));
+
+    let deposited: i128 =
+        env.invoke_contract(id, &symbol_short!("deposit"), (80_i128,).into_val(env));
+    assert_eq!(deposited, 80);
+    assert_eq!(t.client().try_withdraw(&31), Err(Ok(ContractError::InvalidAmount)));
+    let remaining: i128 =
+        env.invoke_contract(id, &symbol_short!("withdraw"), (30_i128,).into_val(env));
+    assert_eq!(remaining, 50);
+
+    let state: soroban_sdk::Map<Symbol, i128> =
+        env.invoke_contract(id, &symbol_short!("get_state"), Vec::new(env));
+    assert_eq!(state.get(Symbol::new(env, "total_balance")), Some(50));
+    assert_eq!(state.get(symbol_short!("available")), Some(50));
+    assert_eq!(state.get(symbol_short!("reserved")), Some(0));
+}

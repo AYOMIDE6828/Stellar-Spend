@@ -429,3 +429,20 @@ fn calculate_default_fee_reports_overflow() {
         Err(Ok(ContractError::Overflow))
     );
 }
+
+#[test]
+fn admin_can_adjust_the_rate_without_resuming_fee_calculation() {
+    let t = FeeManagerTest::setup_paused();
+    let client = t.client();
+    client.set_default_rate(&37);
+    assert_eq!(client.default_rate(), 37);
+    assert_eq!(client.schema_version(), SCHEMA_VERSION);
+    assert!(client.is_paused());
+    assert_eq!(
+        client.try_calculate_default_fee(&10_000),
+        Err(Ok(ContractError::Paused))
+    );
+
+    client.unpause();
+    assert_eq!(client.calculate_default_fee(&10_000), 37);
+}

@@ -536,3 +536,29 @@ fn upgrade_requires_admin_authorisation() {
         "upgrade must be rejected when a non-admin calls it"
     );
 }
+
+#[test]
+fn pause_preserves_pending_sweeps_and_the_next_entry_id() {
+    let t = ScavengerTest::setup();
+    let client = t.client();
+    let first = t.register(500);
+    let second = t.register(300);
+    let pending = (client.get_entry(&first), client.get_entry(&second));
+
+    client.pause(&soroban_sdk::String::from_str(&t.env, "maintenance"));
+    assert_eq!(client.try_approve_sweep(&first), Err(Ok(ContractError::Paused)));
+    assert_eq!(client.try_reject_sweep(&second), Err(Ok(ContractError::Paused)));
+    assert_eq!(
+        client.try_register(&t.operator, &t.asset, &100, &t.destination),
+        Err(Ok(ContractError::Paused))
+    );
+    assert_eq!(client.schema_version(), SCHEMA_VERSION);
+    assert_eq!((client.get_entry(&first), client.get_entry(&second)), pending);
+
+    client.unpause();
+    assert_eq!(client.approve_sweep(&first), 500);
+    client.reject_sweep(&second);
+    assert_eq!(client.get_entry(&first).status, SweepStatus::Swept);
+    assert_eq!(client.get_entry(&second).status, SweepStatus::Rejected);
+    assert_eq!(t.register(100), second + 1);
+}
