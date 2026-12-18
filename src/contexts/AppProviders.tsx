@@ -49,6 +49,5 @@ export function AppProviders({ children }: AppProvidersProps) {
 
 // Backwards-compatible re-exports so consumers can import everything context
 // related from a single module without reaching into individual files.
-export { NotificationProvider, useNotificationCenter } from './NotificationProvider';
+export { NotificationProvider } from './NotificationProvider';
 export { ThemeProvider, useTheme } from './ThemeContext';
-</｜｜DSML｜｜ parameter>
