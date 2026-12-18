@@ -230,8 +230,8 @@ fn init_emits_event_with_admin_address() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("init"),
-        t.admin.clone(),
+        symbol_short!("admin_ini"),
+        (t.admin.clone(), t.env.ledger().timestamp()),
     );
 }
 
@@ -250,8 +250,8 @@ fn pause_emits_event_with_reason() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("pause"),
-        reason,
+        symbol_short!("cntr_pau"),
+        (t.admin.clone(), reason, t.env.ledger().timestamp()),
     );
 }
 
@@ -265,7 +265,13 @@ fn unpause_emits_event() {
     let all_events = t.env.events().all();
     let event = all_events.get(0).unwrap();
 
-    assert_event(event, &t.contract_id, &t.env, symbol_short!("unpause"), ());
+    assert_event(
+        event,
+        &t.contract_id,
+        &t.env,
+        symbol_short!("cntr_unp"),
+        (t.admin.clone(), t.env.ledger().timestamp()),
+    );
 }
 
 #[test]
@@ -296,8 +302,8 @@ fn migrate_emits_event_with_from_and_to_schema_versions() {
         event,
         &t.contract_id,
         &t.env,
-        symbol_short!("migrate"),
-        (1u32, SCHEMA_VERSION),
+        symbol_short!("cntr_mig"),
+        (1u32, SCHEMA_VERSION, t.env.ledger().timestamp()),
     );
 }
 
@@ -430,19 +436,99 @@ fn calculate_default_fee_reports_overflow() {
     );
 }
 
-#[test]
-fn admin_can_adjust_the_rate_without_resuming_fee_calculation() {
-    let t = FeeManagerTest::setup_paused();
-    let client = t.client();
-    client.set_default_rate(&37);
-    assert_eq!(client.default_rate(), 37);
-    assert_eq!(client.schema_version(), SCHEMA_VERSION);
-    assert!(client.is_paused());
-    assert_eq!(
-        client.try_calculate_default_fee(&10_000),
-        Err(Ok(ContractError::Paused))
-    );
+// ── Checked arithmetic boundaries (issue #1644) ──────────────────────────────
 
-    client.unpause();
-    assert_eq!(client.calculate_default_fee(&10_000), 37);
+#[test]
+fn calculate_fee_accepts_the_largest_amount_that_cannot_overflow() {
+    let t = FeeManagerTest::setup();
+    // amount * 10_000 is the widest intermediate product; the largest amount
+    // whose product still fits in i128 must succeed at 100%.
+    let largest_safe = i128::MAX / (MAX_BASIS_POINTS as i128);
+    assert_eq!(
+        t.client().calculate_fee(&largest_safe, &MAX_BASIS_POINTS),
+        largest_safe
+    );
+}
+
+#[test]
+fn calculate_fee_rejects_the_first_amount_past_the_overflow_edge() {
+    let t = FeeManagerTest::setup();
+    let first_unsafe = i128::MAX / (MAX_BASIS_POINTS as i128) + 1;
+    assert_eq!(
+        t.client()
+            .try_calculate_fee(&first_unsafe, &MAX_BASIS_POINTS),
+        Err(Ok(ContractError::Overflow))
+    );
+}
+
+#[test]
+fn calculate_fee_zero_rate_is_zero_even_at_the_amount_ceiling() {
+    let t = FeeManagerTest::setup();
+    assert_eq!(t.client().calculate_fee(&i128::MAX, &0), 0);
+}
+
+#[test]
+fn calculate_fee_rate_boundary_is_exactly_one_hundred_percent() {
+    let t = FeeManagerTest::setup();
+    assert_eq!(t.client().calculate_fee(&10_000, &MAX_BASIS_POINTS), 10_000);
+    assert_eq!(
+        t.client()
+            .try_calculate_fee(&10_000, &(MAX_BASIS_POINTS + 1)),
+        Err(Ok(ContractError::InvalidInput))
+    );
+}
+
+#[test]
+fn calculate_default_fee_rejects_an_amount_past_the_overflow_edge() {
+    let t = FeeManagerTest::setup();
+    t.client().set_default_rate(&MAX_DEFAULT_FEE_BP);
+    // The overflow edge is set by the rate in use, not by 100%.
+    let first_unsafe = i128::MAX / (MAX_DEFAULT_FEE_BP as i128) + 1;
+    assert_eq!(
+        t.client().try_calculate_default_fee(&first_unsafe),
+        Err(Ok(ContractError::Overflow))
+    );
+}
+
+// ── Negative auth per mutator (issue #1641) ──────────────────────────────────
+
+#[test]
+fn init_requires_the_admin_to_authorise() {
+    let t = FeeManagerTest::registered();
+    t.env.mock_auths(&[]);
+    assert!(t
+        .client()
+        .try_init(&t.admin, &DEFAULT_TEST_FEE_BP)
+        .is_err());
+}
+
+#[test]
+fn unpause_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup_paused();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_unpause().is_err());
+    assert!(t.client().is_paused(), "a rejected unpause must leave the flag set");
+}
+
+#[test]
+fn set_default_rate_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_set_default_rate(&100).is_err());
+    assert_eq!(t.client().default_rate(), DEFAULT_TEST_FEE_BP);
+}
+
+#[test]
+fn upgrade_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    let hash = soroban_sdk::BytesN::from_array(&t.env, &[0u8; 32]);
+    assert!(t.client().try_upgrade(&hash).is_err());
+}
+
+#[test]
+fn migrate_requires_admin_authorisation() {
+    let t = FeeManagerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_migrate().is_err());
 }

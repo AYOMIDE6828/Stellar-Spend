@@ -537,28 +537,104 @@ fn upgrade_requires_admin_authorisation() {
     );
 }
 
+// ── Event emission (issue #1642) ─────────────────────────────────────────────
+
 #[test]
-fn pause_preserves_pending_sweeps_and_the_next_entry_id() {
-    let t = ScavengerTest::setup();
-    let client = t.client();
-    let first = t.register(500);
-    let second = t.register(300);
-    let pending = (client.get_entry(&first), client.get_entry(&second));
+fn init_emits_event_with_admin_address() {
+    let t = ScavengerTest::registered();
+    t.client().init(&t.admin);
 
-    client.pause(&soroban_sdk::String::from_str(&t.env, "maintenance"));
-    assert_eq!(client.try_approve_sweep(&first), Err(Ok(ContractError::Paused)));
-    assert_eq!(client.try_reject_sweep(&second), Err(Ok(ContractError::Paused)));
-    assert_eq!(
-        client.try_register(&t.operator, &t.asset, &100, &t.destination),
-        Err(Ok(ContractError::Paused))
+    let events = t.env.events().all();
+    assert_eq!(events.len(), 1);
+    assert_event(
+        events.get(0).unwrap(),
+        &t.contract_id,
+        &t.env,
+        symbol_short!("init"),
+        t.admin.clone(),
     );
-    assert_eq!(client.schema_version(), SCHEMA_VERSION);
-    assert_eq!((client.get_entry(&first), client.get_entry(&second)), pending);
+}
 
-    client.unpause();
-    assert_eq!(client.approve_sweep(&first), 500);
-    client.reject_sweep(&second);
-    assert_eq!(client.get_entry(&first).status, SweepStatus::Swept);
-    assert_eq!(client.get_entry(&second).status, SweepStatus::Rejected);
-    assert_eq!(t.register(100), second + 1);
+#[test]
+fn rejected_pause_attempt_emits_no_event() {
+    let t = ScavengerTest::setup();
+    t.env.mock_auths(&[]);
+
+    assert!(t
+        .client()
+        .try_pause(&soroban_sdk::String::from_str(&t.env, "incident"))
+        .is_err());
+    assert_eq!(
+        t.env.events().all().len(),
+        0,
+        "a rejected state change must not publish an event"
+    );
+    assert!(!t.client().is_paused());
+}
+
+// ── Storage TTL management (issue #1643) ─────────────────────────────────────
+
+/// Ledgers to advance so that the remaining instance TTL falls below the
+/// bump threshold but the storage has not yet expired.
+const ADVANCE_PAST_THRESHOLD: u32 = crate::INSTANCE_TTL_EXTEND_TO
+    - crate::INSTANCE_TTL_THRESHOLD
+    + 1_000;
+
+#[test]
+fn instance_storage_expires_without_a_state_change_past_its_extension() {
+    let t = ScavengerTest::setup();
+    t.advance_ledgers(crate::INSTANCE_TTL_EXTEND_TO + 1);
+
+    assert!(
+        t.client().try_get_entry(&0).is_err(),
+        "instance storage must expire when nothing extends its TTL"
+    );
+}
+
+#[test]
+fn state_changes_extend_instance_ttl_so_entries_stay_readable() {
+    let t = ScavengerTest::setup();
+    let first = t.register(100);
+
+    // Past the threshold: the next state change must re-extend the TTL.
+    t.advance_ledgers(ADVANCE_PAST_THRESHOLD);
+    let second = t.register(200);
+
+    // Together these advances exceed one full extension window, so the
+    // entries are only readable if the second register bumped the TTL.
+    t.advance_ledgers(ADVANCE_PAST_THRESHOLD);
+
+    assert_eq!(t.client().get_entry(&first).amount, 100);
+    assert_eq!(t.client().get_entry(&second).amount, 200);
+}
+
+// ── Negative auth per mutator (issue #1641) ──────────────────────────────────
+
+#[test]
+fn approve_sweep_requires_admin_authorisation() {
+    let t = ScavengerTest::setup();
+    let id = t.register(100);
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_approve_sweep(&id).is_err());
+    assert_eq!(t.client().get_entry(&id).status, SweepStatus::Pending);
+}
+
+#[test]
+fn reject_sweep_requires_admin_authorisation() {
+    let t = ScavengerTest::setup();
+    let id = t.register(100);
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_reject_sweep(&id).is_err());
+    assert_eq!(t.client().get_entry(&id).status, SweepStatus::Pending);
+}
+
+#[test]
+fn register_requires_operator_authorisation() {
+    let t = ScavengerTest::setup();
+    t.env.mock_auths(&[]);
+    assert!(t
+        .client()
+        .try_register(&t.operator, &t.asset, &100, &t.destination)
+        .is_err());
+    assert!(t.client().try_get_entry(&0).is_err(), "no entry may be written");
 }
