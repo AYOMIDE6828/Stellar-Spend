@@ -163,6 +163,22 @@ describe('useFocusTrap', () => {
 
     expect(spy).toHaveBeenCalledWith('keydown', expect.any(Function));
   });
+
+  it('restores trigger focus and stops trapping when deactivated', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const ref = { current: container };
+    const { rerender } = renderHook(({ active }) => useFocusTrap(ref, active), {
+      initialProps: { active: true },
+    });
+
+    rerender({ active: false });
+    expect(document.activeElement).toBe(trigger);
+    fireKeyDown(container, 'Tab');
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });
 
 // ── useFocusRestore ────────────────────────────────────────────────────────

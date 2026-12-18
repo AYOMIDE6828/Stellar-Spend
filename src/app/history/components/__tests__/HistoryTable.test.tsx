@@ -1,3 +1,4 @@
+import axe from 'axe-core';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { HistoryTable } from '../HistoryTable';
@@ -113,4 +114,44 @@ describe('HistoryTable', () => {
     const row = screen.getByText('42 USDC').closest('tr')!;
     expect(within(row).getByText('Not insured')).toBeInTheDocument();
   });
+});
+
+it('exposes scoped column headers and moves sort state to the selected column', async () => {
+  const props = {
+    rows: [tx()],
+    onToggleSort: vi.fn(),
+    onSaveNote: vi.fn(),
+    onFileClaim: vi.fn(),
+  };
+  const { rerender } = render(<HistoryTable {...props} sortField="timestamp" sortDir="desc" />);
+  const table = screen.getByRole('table', { name: 'Transaction history' });
+  const headers = within(table).getAllByRole('columnheader');
+  const names = [
+    /date/i,
+    /tx hash/i,
+    /amount/i,
+    /currency/i,
+    /bank/i,
+    /status/i,
+    /note/i,
+    /insurance/i,
+  ];
+  expect(headers).toHaveLength(names.length);
+  headers.forEach((header, index) => {
+    expect(header).toHaveAttribute('scope', 'col');
+    expect(header).toHaveAccessibleName(names[index]);
+  });
+  expect(headers[0]).toHaveAttribute('aria-sort', 'descending');
+
+  rerender(<HistoryTable {...props} sortField="amount" sortDir="asc" />);
+  expect(within(table).getByRole('columnheader', { name: /amount/i })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  expect(table.querySelectorAll('[aria-sort="ascending"], [aria-sort="descending"]')).toHaveLength(
+    1,
+  );
+
+  const { violations } = await axe.run(table, { rules: { 'color-contrast': { enabled: false } } });
+  expect(violations).toEqual([]);
 });
