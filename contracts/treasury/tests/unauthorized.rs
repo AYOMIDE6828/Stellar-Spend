@@ -5,12 +5,17 @@
 //! The treasury does not take the caller as an argument — it authorises whoever
 //! is stored — so "an outsider tried this" can only be expressed by withholding
 //! that administrator's signature.
+//!
+//! Issue #1659 extended the admin-only surface to the ledger-mutating
+//! entrypoints (`withdraw`, `reserve`, `release_reserved`, `route_to_treasury`);
+//! their cases live at the bottom of this file.
 
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     Address, BytesN, IntoVal, Vec,
 };
 use treasury::test_utils::TreasuryTest;
+
 
 fn hash(env: &soroban_sdk::Env) -> BytesN<32> {
     BytesN::from_array(env, &[7u8; 32])
@@ -101,3 +106,55 @@ fn set_withdraw_limit_is_rejected_without_the_admins_authorisation() {
 
     assert_eq!(t.client().get_withdraw_limit(), None);
 }
+
+// ── Ledger-mutating entrypoints (issue #1659) ────────────────────────────────
+
+#[test]
+fn withdraw_is_rejected_without_the_admins_authorisation() {
+    let t = TreasuryTest::setup();
+    t.client().deposit(&1_000);
+    let before = t.client().get_state();
+
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_withdraw(&400).is_err());
+
+    assert_eq!(t.client().get_state(), before);
+}
+
+#[test]
+fn reserve_is_rejected_without_the_admins_authorisation() {
+    let t = TreasuryTest::setup();
+    t.client().deposit(&1_000);
+    let before = t.client().get_state();
+
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_reserve(&300).is_err());
+
+    assert_eq!(t.client().get_state(), before);
+}
+
+#[test]
+fn release_reserved_is_rejected_without_the_admins_authorisation() {
+    let t = TreasuryTest::setup();
+    t.client().deposit(&1_000);
+    t.client().reserve(&300);
+    let before = t.client().get_state();
+
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_release_reserved(&300).is_err());
+
+    assert_eq!(t.client().get_state(), before);
+}
+
+#[test]
+fn route_to_treasury_is_rejected_without_the_admins_authorisation() {
+    let t = TreasuryTest::setup();
+    t.client().deposit(&1_000);
+    let before = t.client().get_state();
+
+    t.env.mock_auths(&[]);
+    assert!(t.client().try_route_to_treasury(&700).is_err());
+
+    assert_eq!(t.client().get_state(), before);
+}
+

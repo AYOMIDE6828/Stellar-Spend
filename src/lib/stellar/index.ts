@@ -47,6 +47,8 @@ export {
 export type {
   EscrowDeposit,
   ScavengerEntry,
+  TreasuryState,
+  MultisigProposal,
   EscrowContractClient,
   FeeManagerContractClient,
   MultisigAuthorityContractClient,

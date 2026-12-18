@@ -109,3 +109,46 @@ fn pause_does_not_affect_read_only_queries() {
         soroban_sdk::String::from_str(&t.env, "")
     );
 }
+
+// ── Pause-reason bounds (issue #1659) ────────────────────────────────────────
+
+fn reason_of_len(t: &ScavengerTest, len: usize) -> soroban_sdk::String {
+    soroban_sdk::String::from_str(&t.env, &"x".repeat(len))
+}
+
+#[test]
+fn a_pause_reason_of_exactly_the_cap_is_accepted() {
+    let t = ScavengerTest::setup();
+
+    t.client().pause(&reason_of_len(&t, 128));
+    assert!(t.client().is_paused());
+    assert_eq!(t.client().get_pause_reason(), reason_of_len(&t, 128));
+}
+
+#[test]
+fn an_over_length_pause_reason_is_rejected() {
+    use stellar_spend_shared::errors::ContractError;
+
+    let t = ScavengerTest::setup();
+
+    assert_eq!(
+        t.client().try_pause(&reason_of_len(&t, 129)),
+        Err(Ok(ContractError::InvalidInput))
+    );
+    assert!(!t.client().is_paused(), "a rejected pause must not halt the contract");
+}
+
+#[test]
+fn an_empty_pause_reason_is_rejected() {
+    use stellar_spend_shared::errors::ContractError;
+
+    let t = ScavengerTest::setup();
+
+    assert_eq!(
+        t.client()
+            .try_pause(&soroban_sdk::String::from_str(&t.env, "")),
+        Err(Ok(ContractError::InvalidInput))
+    );
+    assert!(!t.client().is_paused());
+}
+

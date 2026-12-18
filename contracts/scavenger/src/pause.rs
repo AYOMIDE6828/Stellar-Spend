@@ -12,9 +12,16 @@
 //! * `is_paused` and `get_pause_reason` are always readable, even when paused.
 
 use soroban_sdk::{symbol_short, Env, String};
-use stellar_spend_shared::errors::ContractError;
+use stellar_spend_shared::{errors::ContractError, validation::require_string_len};
 
 use crate::{storage, DataKey};
+
+/// Cap on the caller-supplied pause reason, mirroring the fee-manager's bound.
+///
+/// The reason is persisted and echoed into an event topic, so an unbounded
+/// string there is a metering hazard (issue #1659).
+const MAX_PAUSE_REASON_LEN: u32 = 128;
+
 
 /// Halt all state-changing operations. Admin only.
 ///
@@ -22,6 +29,8 @@ use crate::{storage, DataKey};
 /// Emits a `(pause,)` event with `reason` as data.
 pub(crate) fn pause(env: &Env, reason: String) -> Result<(), ContractError> {
     storage::require_admin(env)?;
+    // Bound the reason before persisting or emitting it (issue #1659).
+    require_string_len(&reason, MAX_PAUSE_REASON_LEN)?;
     env.storage().instance().set(&DataKey::Paused, &true);
     env.storage().instance().set(&DataKey::PauseReason, &reason);
     storage::bump_instance_ttl(env);

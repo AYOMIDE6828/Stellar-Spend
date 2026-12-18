@@ -1,5 +1,10 @@
 //! Integration tests for the escrow dispute flow (issue #1314).
 //!
+//! Since the issue #1659 authorization hardening, dispute resolution and
+//! dismissal require the stored settlement authority, so these tests resolve as
+//! `t.admin`; the non-admin rejection cases live in
+//! `tests/dispute_authorization.rs`.
+//!
 //! Exercises `DisputeHandler` end-to-end across the three lifecycle paths:
 //!
 //! 1. **Happy path**: create deposit → create dispute → resolve for buyer →
@@ -129,7 +134,7 @@ fn happy_path_create_dispute_resolve_for_buyer() {
     );
 
     // Step 3: Resolve the dispute for the buyer.
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     resolve_for_buyer(&t, deposit_id, &resolver);
 
     assert_eq!(
@@ -173,7 +178,7 @@ fn happy_path_create_dispute_resolve_for_seller() {
     assert_eq!(dispute_status(&t, deposit_id), DisputeStatus::Pending);
     assert_eq!(deposit_status(&t, deposit_id), EscrowStatus::Disputed);
 
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     resolve_for_seller(&t, deposit_id, &resolver);
 
     assert_eq!(
@@ -212,7 +217,7 @@ fn refund_after_dispute_dismissal() {
     assert_eq!(deposit_status(&t, deposit_id), EscrowStatus::Disputed);
 
     // Dismiss the dispute — sets dispute to Dismissed and deposit to Resolved.
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     dismiss_dispute(&t, deposit_id, &resolver);
 
     assert_eq!(
@@ -279,7 +284,7 @@ fn cannot_resolve_an_already_resolved_dispute() {
     let initiator = t.depositor.clone();
     create_dispute(&t, deposit_id, &initiator);
 
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     resolve_for_buyer(&t, deposit_id, &resolver);
 
     // A second resolution attempt must be rejected.
@@ -351,7 +356,7 @@ fn full_lifecycle_create_dispute_release_asserts_amount_at_each_step() {
     assert_eq!(record.status, EscrowStatus::Disputed);
 
     // Step 3: Resolve for buyer — deposit becomes Resolved.
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     resolve_for_buyer(&t, deposit_id, &resolver);
     let record = t.client().get_deposit(&deposit_id);
     assert_eq!(record.amount, amount, "amount unchanged after resolution");
@@ -382,7 +387,7 @@ fn full_lifecycle_create_dispute_dismiss_then_blocked_from_refund() {
     assert_eq!(dispute_status(&t, deposit_id), DisputeStatus::Pending);
 
     // Dismiss.
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     dismiss_dispute(&t, deposit_id, &resolver);
     assert_eq!(dispute_status(&t, deposit_id), DisputeStatus::Dismissed);
     assert_eq!(deposit_status(&t, deposit_id), EscrowStatus::Resolved);
@@ -463,7 +468,7 @@ fn multiple_deposits_can_have_independent_disputes() {
     assert_eq!(dispute_status(&t, id_b), DisputeStatus::None);
 
     // Resolve A for buyer.
-    let resolver = Address::generate(&t.env);
+    let resolver = t.admin.clone();
     resolve_for_buyer(&t, id_a, &resolver);
 
     assert_eq!(deposit_status(&t, id_a), EscrowStatus::Resolved);

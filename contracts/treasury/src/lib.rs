@@ -6,6 +6,21 @@
 //! All errors use the canonical [`ContractError`] from `stellar-spend-shared`; admin
 //! checks delegate to [`stellar_spend_shared::auth::require_admin`].
 //!
+//! # Security model (issue #1659)
+//!
+//! * Every mutating entrypoint guards on the stored schema version before doing
+//!   anything else, so a post-`upgrade` deployment that skipped `migrate` fails
+//!   loudly instead of decoding old bytes.
+//! * Every entrypoint that debits or re-shapes the ledger — `withdraw`,
+//!   `reserve`, `release_reserved`, `route_to_treasury`, plus the admin/config
+//!   surface — requires the stored administrator's authorisation. Intake paths
+//!   (`deposit`, `collect_fee`, `collect_fee_batch`) stay permissionless on
+//!   purpose: crediting the ledger must not need the admin key.
+//! * Every ledger-mutating entrypoint holds a boolean reentrancy lock in instance
+//!   storage (`DataKey::Lock`) and returns [`ContractError::Reentrant`] rather
+//!   than letting a nested invocation observe half-written state.
+//! * Balance mutations only go through `BalanceManager` checked arithmetic.
+//!
 //! # Dead code removed (issue #815)
 //!
 //! The previous `get_fee_for_amount` took the stored fee schedule as a parameter and
@@ -91,7 +106,13 @@ contractmeta!(key = "contract", val = "stellar-spend-treasury");
 ///
 /// Bumped from 2 → 3 by issue #811: fee schedule key narrowed from `i128` to `u64`,
 /// saving 8 bytes per tier (up to 128 bytes for a full 16-tier schedule).
-pub const SCHEMA_VERSION: u32 = 3;
+///
+/// Bumped from 3 → 4 by issue #1659 (internal security review): the balance
+/// ledger moved from the ad-hoc string key `"state"` to [`DataKey::State`],
+/// satisfying the workspace storage-key convention (see
+/// `stellar-spend-shared`'s lib docs), and a `DataKey::Lock` reentrancy guard
+/// was added. `migrate` relocates a pre-v4 ledger entry in place.
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Maximum fee for any single tier (5%).
 pub const MAX_SINGLE_FEE_BP: u32 = 500;
@@ -120,11 +141,17 @@ pub enum DataKey {
     TotalCollected,
     Schema,
     /// [`TreasuryState`] ledger maintained by `deposit`/`withdraw`/`reserve`.
+    ///
+    /// Schema v4 moved this entry from the string key `"state"` to this variant
+    /// so that every treasury key follows the workspace `DataKey` convention.
     State,
     /// Maximum amount that may be withdrawn in a single call.
     ///
     /// `None` (key absent) means no limit is enforced.
     WithdrawLimit,
+    /// Reentrancy guard (`bool`). `true` while a ledger-mutating entrypoint runs.
+    /// Added in schema v4 (issue #1659).
+    Lock,
 }
 
 /// Balances held by the treasury ledger (issue #988).
@@ -146,9 +173,8 @@ impl TreasuryContract {
         env: Env,
         admin: Address,
     ) -> Result<(), ContractError> {
-        let state: Option<TreasuryState> =
-            env.storage().instance().get(&String::from_str(&env, "state"));
-        if state.is_some() {
+        let existing: Option<TreasuryState> = env.storage().instance().get(&DataKey::State);
+        if existing.is_some() {
             return Err(ContractError::AlreadyInitialized);
         }
         admin.require_auth();
@@ -167,12 +193,14 @@ impl TreasuryContract {
         // is the treasury.
         let treasury = admin.clone();
 
-        env.storage().instance().set(&String::from_str(&env, "state"), &initial_state);
-        env.storage().instance().set(&DataKey::Admin, &admin);
-        env.storage().instance().set(&DataKey::Treasury, &treasury);
-        env.storage().instance().set(&DataKey::FeeSchedule, &schedule);
-        env.storage().instance().set(&DataKey::Schema, &SCHEMA_VERSION);
-        env.storage().instance().set(&DataKey::TotalCollected, &0i128);
+        let storage = env.storage().instance();
+        storage.set(&DataKey::State, &initial_state);
+        storage.set(&DataKey::Admin, &admin);
+        storage.set(&DataKey::Treasury, &treasury);
+        storage.set(&DataKey::FeeSchedule, &schedule);
+        storage.set(&DataKey::Schema, &SCHEMA_VERSION);
+        storage.set(&DataKey::TotalCollected, &0i128);
+        storage.set(&DataKey::Lock, &false);
 
         Self::bump_instance_ttl(&env);
 
@@ -181,37 +209,57 @@ impl TreasuryContract {
         Ok(())
     }
 
-    /// Deposit funds with overflow protection
+    /// Deposit funds with overflow protection.
+    ///
+    /// Intake is deliberately not admin-gated — settlement callers credit the
+    /// ledger — but it is schema-guarded and holds the reentrancy lock for its
+    /// duration (issue #1659).
     pub fn deposit(
         env: Env,
         amount: i128,
     ) -> Result<i128, ContractError> {
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        Self::require_current_schema(&env)?;
+        Self::acquire_lock(&env)?;
 
+        let result = Self::do_deposit(&env, amount);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_deposit(env: &Env, amount: i128) -> Result<i128, ContractError> {
+        let mut state = Self::load_state(env)?;
         let new_total = BalanceManager::add(state.total_balance, amount)?;
         let new_available = BalanceManager::add(state.available, amount)?;
 
         state.total_balance = new_total;
         state.available = new_available;
-
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
-        Self::bump_instance_ttl(&env);
+        Self::store_state(env, &state);
+        Self::bump_instance_ttl(env);
 
         Ok(state.total_balance)
     }
 
-    /// Withdraw funds with overflow protection
+    /// Withdraw funds with overflow protection. Admin only.
+    ///
+    /// Authorisation was missing entirely before issue #1659; withdrawals are
+    /// now gated on the stored administrator and hold the reentrancy lock.
     pub fn withdraw(
         env: Env,
         amount: i128,
     ) -> Result<i128, ContractError> {
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        Self::require_current_schema(&env)?;
+        Self::require_admin(&env)?;
+        Self::acquire_lock(&env)?;
+
+        let result = Self::do_withdraw(&env, amount);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_withdraw(env: &Env, amount: i128) -> Result<i128, ContractError> {
+        let mut state = Self::load_state(env)?;
 
         // Enforce the per-call withdrawal limit if one is configured.
         if let Some(limit) = env.storage().instance().get::<_, i128>(&DataKey::WithdrawLimit) {
@@ -224,86 +272,73 @@ impl TreasuryContract {
         let new_available = BalanceManager::sub(state.available, amount)?;
         state.total_balance = new_total;
         state.available = new_available;
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
-        Self::bump_instance_ttl(&env);
+        Self::store_state(env, &state);
+        Self::bump_instance_ttl(env);
 
-        emit_treasury_withdraw(&env, amount, state.total_balance);
+        emit_treasury_withdraw(env, amount, state.total_balance);
 
         Ok(state.total_balance)
     }
 
-    /// Internal helper that already has a loaded schedule.
-    fn _collect_fee_with_schedule(
-        env: &Env,
-        amount: i128,
-        state: &TreasuryState,
-        schedule: &Map<u64, u32>,
-    ) -> Result<i128, ContractError> {
-        let fee = basis_points_of(amount, Self::select_tier(schedule, amount))?;
-
-        let total: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TotalCollected)
-            .unwrap_or(0);
-        let new_total = total.checked_add(fee).ok_or(ContractError::Overflow)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalCollected, &new_total);
-        Self::bump_instance_ttl(env);
-        let new_total = BalanceManager::sub(state.total_balance, amount)?;
-        let new_available = BalanceManager::sub(state.available, amount)?;
-
-        let mut new_state = state.clone();
-        new_state.total_balance = new_total;
-        new_state.available = new_available;
-
-        env.storage().instance().set(&String::from_str(&env, "state"), &new_state);
-        Self::bump_instance_ttl(env);
-
-        Ok(new_state.total_balance)
-    }
-
-    /// Reserve funds (with checked math)
+    /// Reserve funds (with checked math). Admin only.
+    ///
+    /// Authorisation added in issue #1659: an ungated caller could otherwise
+    /// reserve the entire available balance and deny withdrawals.
     pub fn reserve(
         env: Env,
         amount: i128,
     ) -> Result<i128, ContractError> {
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        Self::require_current_schema(&env)?;
+        Self::require_admin(&env)?;
+        Self::acquire_lock(&env)?;
+
+        let result = Self::do_reserve(&env, amount);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_reserve(env: &Env, amount: i128) -> Result<i128, ContractError> {
+        let mut state = Self::load_state(env)?;
 
         let new_reserved = BalanceManager::add(state.reserved, amount)?;
         let new_available = BalanceManager::sub(state.available, amount)?;
 
         state.reserved = new_reserved;
         state.available = new_available;
-
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
-        Self::bump_instance_ttl(&env);
+        Self::store_state(env, &state);
+        Self::bump_instance_ttl(env);
 
         Ok(state.reserved)
     }
 
-    /// Release reserved funds (with checked math)
+    /// Release reserved funds (with checked math). Admin only.
+    ///
+    /// Authorisation added in issue #1659, mirroring `reserve`.
     pub fn release_reserved(
         env: Env,
         amount: i128,
     ) -> Result<i128, ContractError> {
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        Self::require_current_schema(&env)?;
+        Self::require_admin(&env)?;
+        Self::acquire_lock(&env)?;
+
+        let result = Self::do_release_reserved(&env, amount);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_release_reserved(env: &Env, amount: i128) -> Result<i128, ContractError> {
+        let mut state = Self::load_state(env)?;
 
         let new_reserved = BalanceManager::sub(state.reserved, amount)?;
         let new_available = BalanceManager::add(state.available, amount)?;
 
         state.reserved = new_reserved;
         state.available = new_available;
-
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
-        Self::bump_instance_ttl(&env);
+        Self::store_state(env, &state);
+        Self::bump_instance_ttl(env);
 
         Ok(state.available)
     }
@@ -390,10 +425,7 @@ impl TreasuryContract {
     /// The current balance ledger.
     pub fn get_state(env: Env) -> Result<TreasuryState, ContractError> {
         Self::require_current_schema(&env)?;
-        env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)
+        Self::load_state(&env)
     }
 
     /// The full stored fee schedule.
@@ -423,24 +455,34 @@ impl TreasuryContract {
     }
 
     /// Collect a fee from the given amount and route to treasury.
+    ///
+    /// Intake path: the caller credits the fee to the ledger. Validation runs
+    /// before any arithmetic (issue #1659) and the whole mutation holds the
+    /// reentrancy lock.
     pub fn collect_fee(
         env: Env,
         amount: i128,
         recipient: Address,
     ) -> Result<i128, ContractError> {
         Self::require_current_schema(&env)?;
-        let schedule = Self::load_schedule(&env)?;
-        let fee = basis_points_of(amount, Self::select_tier(&schedule, amount))?;
         require_positive_amount(amount)?;
+        Self::acquire_lock(&env)?;
 
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        let result = Self::do_collect_fee(&env, amount, &recipient);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_collect_fee(env: &Env, amount: i128, recipient: &Address) -> Result<i128, ContractError> {
+        let schedule = Self::load_schedule(env)?;
+        let fee = basis_points_of(amount, Self::select_tier(&schedule, amount))?;
+
+        let mut state = Self::load_state(env)?;
         let new_total = BalanceManager::add(state.total_balance, fee)?;
         state.total_balance = new_total;
+        Self::store_state(env, &state);
 
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
         let prev_total: i128 = env
             .storage()
             .instance()
@@ -452,19 +494,32 @@ impl TreasuryContract {
         env.storage()
             .instance()
             .set(&DataKey::TotalCollected, &new_collected);
-        Self::bump_instance_ttl(&env);
+        Self::bump_instance_ttl(env);
 
         env.events()
-            .publish((symbol_short!("coll"),), (amount, fee, recipient));
+            .publish((symbol_short!("coll"),), (amount, fee, recipient.clone()));
         Ok(fee)
     }
 
     /// Route funds to the treasury address. Admin only.
+    ///
+    /// Authorisation added in issue #1659: this entrypoint debits the ledger, so
+    /// an ungated caller could drain bookkept balances without any signature.
     pub fn route_to_treasury(
         env: Env,
         amount: i128,
     ) -> Result<i128, ContractError> {
         Self::require_current_schema(&env)?;
+        Self::require_admin(&env)?;
+        Self::acquire_lock(&env)?;
+
+        let result = Self::do_route_to_treasury(&env, amount);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_route_to_treasury(env: &Env, amount: i128) -> Result<i128, ContractError> {
         if amount <= 0 {
             return Err(ContractError::InvalidAmount);
         }
@@ -473,14 +528,11 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::Treasury)
             .ok_or(ContractError::NotInitialized)?;
-        let mut state: TreasuryState = env.storage()
-            .instance()
-            .get(&String::from_str(&env, "state"))
-            .ok_or(ContractError::NotInitialized)?;
+        let mut state = Self::load_state(env)?;
         let new_total = BalanceManager::sub(state.total_balance, amount)?;
         state.total_balance = new_total;
-        env.storage().instance().set(&String::from_str(&env, "state"), &state);
-        Self::bump_instance_ttl(&env);
+        Self::store_state(env, &state);
+        Self::bump_instance_ttl(env);
 
         env.events()
             .publish((symbol_short!("routed"),), (amount, treasury.clone()));
@@ -570,7 +622,10 @@ impl TreasuryContract {
                 .set(&DataKey::TotalCollected, &0i128);
         }
 
-        {
+        // Only v1/v2 schedules carry i128 keys; v3 already stores u64 keys, and
+        // decoding a u64-keyed map as `Map<i128, u32>` would fail — so the
+        // conversion arm must not run for it.
+        if stored <= 2 {
             let old: Map<i128, u32> = env
                 .storage()
                 .instance()
@@ -584,6 +639,22 @@ impl TreasuryContract {
             env.storage()
                 .instance()
                 .set(&DataKey::FeeSchedule, &new_schedule);
+        }
+
+        // v3 → v4 (issue #1659): relocate the balance ledger from the ad-hoc
+        // string key `"state"` to `DataKey::State`, and seed the reentrancy
+        // lock explicitly so the new key is present rather than defaulted.
+        if stored < SCHEMA_VERSION {
+            if let Some(state): Option<TreasuryState> = env
+                .storage()
+                .instance()
+                .get(&String::from_str(&env, "state"))
+            {
+                let storage = env.storage().instance();
+                storage.set(&DataKey::State, &state);
+                storage.remove(&String::from_str(&env, "state"));
+            }
+            env.storage().instance().set(&DataKey::Lock, &false);
         }
 
         env.storage()
@@ -602,9 +673,21 @@ impl TreasuryContract {
         recipient: Address,
     ) -> Result<Vec<i128>, ContractError> {
         Self::require_current_schema(&env)?;
+        Self::acquire_lock(&env)?;
 
-        let schedule = Self::load_schedule(&env)?;
-        let mut fees = Vec::new(&env);
+        let result = Self::do_collect_fee_batch(&env, &amounts, &recipient);
+
+        Self::release_lock(&env);
+        result
+    }
+
+    fn do_collect_fee_batch(
+        env: &Env,
+        amounts: &Vec<i128>,
+        recipient: &Address,
+    ) -> Result<Vec<i128>, ContractError> {
+        let schedule = Self::load_schedule(env)?;
+        let mut fees = Vec::new(env);
         let mut total_fee = 0i128;
 
         for amount in amounts.iter() {
@@ -627,11 +710,11 @@ impl TreasuryContract {
         env.storage()
             .instance()
             .set(&DataKey::TotalCollected, &new_total);
-        Self::bump_instance_ttl(&env);
+        Self::bump_instance_ttl(env);
 
         env.events().publish(
             (symbol_short!("cbatch"),),
-            (recipient, total_fee, fees.len() as u32),
+            (recipient.clone(), total_fee, fees.len() as u32),
         );
         Ok(fees)
     }
@@ -646,13 +729,38 @@ impl TreasuryContract {
     }
 
     fn require_admin(env: &Env) -> Result<(), ContractError> {
-        let admin: Address = env
+        stellar_spend_shared::auth::require_admin(env, &DataKey::Admin)?;
+        Ok(())
+    }
+
+    fn load_state(env: &Env) -> Result<TreasuryState, ContractError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::State)
+            .ok_or(ContractError::NotInitialized)
+    }
+
+    fn store_state(env: &Env, state: &TreasuryState) {
+        env.storage().instance().set(&DataKey::State, state);
+    }
+
+    /// Acquire the single-entry reentrancy lock (issue #1659).
+    fn acquire_lock(env: &Env) -> Result<(), ContractError> {
+        let locked: bool = env
             .storage()
             .instance()
-            .get(&DataKey::Admin)
-            .ok_or(ContractError::NotInitialized)?;
-        admin.require_auth();
+            .get(&DataKey::Lock)
+            .unwrap_or(false);
+        if locked {
+            return Err(ContractError::Reentrant);
+        }
+        env.storage().instance().set(&DataKey::Lock, &true);
         Ok(())
+    }
+
+    /// Release the lock acquired by [`TreasuryContract::acquire_lock`].
+    fn release_lock(env: &Env) {
+        env.storage().instance().set(&DataKey::Lock, &false);
     }
 
     fn load_schedule(env: &Env) -> Result<Map<u64, u32>, ContractError> {

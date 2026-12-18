@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Contracts threat model** (`contracts/THREAT_MODEL.md`) — workspace-wide
+  authorization/reentrancy threat model with triaged findings, plus
+  `contracts/fee-manager/SECURITY_REVIEW.md` and
+  `contracts/scavenger/SECURITY_REVIEW.md` completing per-contract review
+  coverage. (#1659)
+- **Treasury authorization & reentrancy suite**
+  (`contracts/treasury/tests/authorization_and_reentrancy.rs`) — pins admin
+  gating on every ledger-debiting entrypoint, permissionless intake, the schema
+  v4 reentrancy lock (held-lock rejection and release on success/error paths),
+  and schema guards on the previously unguarded ledger entrypoints. (#1659)
+- **Escrow dispute authorization suite**
+  (`contracts/escrow/tests/dispute_authorization.rs`) — dispute resolution and
+  dismissal restricted to the settlement authority, initiator authorization,
+  and dispute-string bounds. (#1659)
+- **Fee/escrow conservation property suites**
+  (`contracts/escrow/tests/fee_conservation_properties.rs`,
+  `contracts/fee-manager/tests/fee_conservation_properties.rs`) — proptest and
+  fixed-seed sweeps asserting conservation of funds (`fee + net == amount`)
+  across deposit/release/refund and fee-quote paths; seeds replay with
+  `PROPTEST_SEED`. Escrow's `proptest` dev-dependency now comes from the
+  workspace manifest. (#1657)
+- **Cross-contract flow suite**
+  (`contracts/escrow/tests/cross_contract_flows.rs`) — escrow, fee-manager and
+  treasury registered in one `Env` beside a mock token contract; release,
+  refund, dispute-then-settle, fee collection, batch collection and
+  deposit/reserve/withdraw/route flows assert token balances and contract
+  ledgers reconcile end to end. (#1658)
+- **Generated bindings** — `TreasuryState` and `MultisigProposal` shared record
+  types exported alongside the existing escrow/scavenger records. (#1656)
+
 - **Root directory cleanliness guard** (`__tests__/quality/root-directory-cleanliness.test.ts`) —
   CI regression test that fails if any banned scratch/stale file pattern appears in the
   repository root. Banned patterns are documented in `docs/scratch-file-convention.md` and
@@ -34,6 +64,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`CONTRIBUTING.md`** — added § "Constants and magic numbers" cross-referencing
   `src/lib/constants.ts` and § "Error handling" cross-referencing the new ESLint rules
   and the `_`-prefix convention for intentionally ignored errors. (#1544)
+- **Treasury contract (`contracts/treasury/src/lib.rs`)** — schema bumped to v4:
+  `withdraw`, `reserve`, `release_reserved` and `route_to_treasury` now require
+  the stored administrator's authorisation (previously ungated); `deposit`,
+  `withdraw`, `reserve` and `release_reserved` gained the schema guard every
+  other mutating entrypoint already applied; every ledger mutation holds a new
+  `DataKey::Lock` reentrancy guard; `collect_fee` validates its amount before
+  fee arithmetic; the dead `_collect_fee_with_schedule` helper was removed; and
+  the balance ledger moved from the ad-hoc string key `"state"` to
+  `DataKey::State`, with `migrate` relocating pre-v4 entries in place. This is
+  a storage-layout change: deploy the new WASM then call `migrate()` before
+  any other entrypoint. (#1659)
+- **Escrow dispute handler (`contracts/escrow/src/dispute.rs`)** — resolvers
+  must now be the stored settlement authority (self-authorization no longer
+  resolves a dispute), dispute creation authorizes the initiator, and
+  caller-supplied reason/evidence strings are bounded to 128 bytes. (#1659)
+- **Scavenger pause reason (`contracts/scavenger/src/pause.rs`)** — bounded to
+  128 bytes, matching the fee-manager's identical parameter. (#1659)
+- **Contract bindings generator
+  (`scripts/generate-contract-bindings.ts`)** — registry realigned with the
+  current Rust ABI (multisig schema v2 and its full entrypoint set including
+  admin/scoped admin actions; treasury schema v4 and its real ledger/fee
+  surface; fee-manager `version`), emission made byte-for-byte idempotent
+  (no timestamp) and prettier-clean at 80 columns, and shared enum/record
+  formatting normalized. `src/lib/stellar/generated-bindings.ts` regenerated
+  with no manual edits, so re-running `npm run generate:bindings` yields no
+  diff. (#1656)
 
 ### Removed
 

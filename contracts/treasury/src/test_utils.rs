@@ -5,7 +5,10 @@ use soroban_sdk::{
     Address, Env, Map, String,
 };
 
-use crate::{DataKey, TreasuryContract, TreasuryContractClient, TreasuryState, SCHEMA_VERSION};
+use crate::{
+    DataKey, TreasuryContract, TreasuryContractClient, TreasuryState, SCHEMA_VERSION,
+};
+
 
 /// Ledger sequence every fixture starts at.
 pub const START_LEDGER: u32 = 1_000;
@@ -150,6 +153,46 @@ impl TreasuryTest {
         });
     }
 
+    /// Overwrite instance storage with a **schema v3** layout.
+    ///
+    /// v3 is the issue #811 layout — u64 schedule keys, `TotalCollected`
+    /// present — but its balance ledger still lived under the ad-hoc string key
+    /// `"state"` rather than `DataKey::State`. Seeds reproduce that exactly so
+    /// the v3→v4 relocation runs against genuine old-shaped bytes.
+    pub fn seed_v3_state(
+        &self,
+        tiers: &[(u64, u32)],
+        total_collected: i128,
+        state: TreasuryState,
+    ) {
+        let schedule = self.schedule(tiers);
+        self.env.as_contract(&self.contract_id, || {
+            let storage = self.env.storage().instance();
+            storage.set(&DataKey::Admin, &self.admin);
+            storage.set(&DataKey::Treasury, &self.treasury);
+            storage.set(&DataKey::FeeSchedule, &schedule);
+            storage.set(&DataKey::TotalCollected, &total_collected);
+            storage.set(&DataKey::Schema, &3u32);
+            storage.set(&String::from_str(&self.env, "state"), &state);
+            storage.remove(&DataKey::State);
+        });
+    }
+
+    /// A fixture carrying un-migrated v3 state with a non-zero ledger.
+    pub fn with_legacy_v3_state() -> Self {
+        let fixture = Self::registered();
+        fixture.seed_v3_state(
+            &[(0, 50), (1_000_000, 25), (10_000_000, 10)],
+            5_000,
+            TreasuryState {
+                total_balance: 9_000,
+                reserved: 4_000,
+                available: 5_000,
+            },
+        );
+        fixture
+    }
+
     /// A fixture carrying un-migrated v1 state with the historical default tiers.
     pub fn with_legacy_v1_state() -> Self {
         let fixture = Self::registered();
@@ -181,6 +224,33 @@ impl TreasuryTest {
     pub fn stored_schedule_v2(&self) -> Map<i128, u32> {
         self.read_storage(&DataKey::FeeSchedule)
             .expect("v2 fee schedule missing")
+    }
+
+    /// Balance ledger read from the current `DataKey::State` entry.
+    pub fn stored_state(&self) -> Option<TreasuryState> {
+        self.read_storage(&DataKey::State)
+    }
+
+    /// Whether the legacy string-keyed `"state"` entry still exists.
+    ///
+    /// Distinguishes an un-migrated v3 deployment from a migrated v4 one.
+    pub fn has_legacy_state_key(&self) -> bool {
+        self.env.as_contract(&self.contract_id, || {
+            self.env
+                .storage()
+                .instance()
+                .has(&String::from_str(&self.env, "state"))
+        })
+    }
+
+    /// Overwrite the reentrancy lock directly, bypassing the entrypoints.
+    ///
+    /// Used by the issue #1659 reentrancy suite to place the contract in the
+    /// mid-invocation state a re-entrant caller would observe.
+    pub fn force_lock(&self, locked: bool) {
+        self.env.as_contract(&self.contract_id, || {
+            self.env.storage().instance().set(&DataKey::Lock, &locked);
+        });
     }
 }
 

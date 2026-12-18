@@ -1,13 +1,18 @@
-//! Treasury storage schema upgrade safety tests (issue #817 / #811).
+//! Treasury storage schema upgrade safety tests (issue #817 / #811 / #1659).
 //!
-//! Covers three migration paths:
-//! - v1 → v3: adds `TotalCollected` counter and converts schedule keys from `i128` to `u64`.
-//! - v2 → v3: converts schedule keys from `i128` to `u64` (the issue #811 footprint reduction).
+//! Covers four migration paths:
+//! - v1 → v4: adds `TotalCollected`, converts schedule keys from `i128` to `u64`,
+//!   and relocates the balance ledger from the string key `"state"` to
+//!   `DataKey::State`.
+//! - v2 → v4: converts schedule keys from `i128` to `u64` and relocates the ledger.
+//! - v3 → v4: relocates the balance ledger to `DataKey::State` and seeds the
+//!   reentrancy lock.
 //!
-//! The load-bearing assertion in both paths is that the **fee schedule survives
-//! untouched**: an upgrade that silently reset tiers to the compiled-in defaults would
-//! start charging every subsequent transfer at the wrong rate, with nothing in the
-//! contract to signal it.
+//! The load-bearing assertion in every path is that the **fee schedule and the
+//! balance ledger survive untouched**: an upgrade that silently reset tiers to
+//! the compiled-in defaults or zeroed the ledger would mischarge every
+//! subsequent transfer, with nothing in the contract to signal it.
+
 
 use stellar_spend_shared::errors::ContractError;
 use treasury::test_utils::TreasuryTest;
@@ -196,6 +201,93 @@ fn contract_is_fully_operational_after_v2_migration() {
 
     t.client().set_fee_schedule(&10_000_000, &20);
     assert_eq!(t.client().collect_fee(&10_000_000, &t.outsider), 20_000);
+}
+
+// ── v3 → v4 migration (issue #1659) ──────────────────────────────────────────
+
+#[test]
+fn seeded_v3_state_keeps_its_ledger_under_the_legacy_string_key() {
+    let t = TreasuryTest::with_legacy_v3_state();
+    assert_eq!(t.stored_schema(), Some(3));
+    assert!(t.has_total_collected_key());
+    assert!(t.has_legacy_state_key());
+    assert_eq!(
+        t.stored_state(),
+        None,
+        "pre-migration, DataKey::State must genuinely be absent"
+    );
+}
+
+#[test]
+fn migrate_v3_relocates_the_ledger_to_the_data_key_entry() {
+    let t = TreasuryTest::with_legacy_v3_state();
+
+    assert!(t.has_legacy_state_key());
+    assert_eq!(
+        t.stored_state(),
+        None,
+        "pre-migration, DataKey::State must genuinely be absent"
+    );
+
+    assert_eq!(t.client().migrate(), 3, "must report migrating from v3");
+    assert_eq!(t.stored_schema(), Some(SCHEMA_VERSION));
+
+    let state = t.client().get_state();
+    assert_eq!(state.total_balance, 9_000);
+    assert_eq!(state.reserved, 4_000);
+    assert_eq!(state.available, 5_000);
+
+    assert!(
+        !t.has_legacy_state_key(),
+        "migrate must remove the legacy string-keyed entry, not leave a stale copy"
+    );
+    assert_eq!(t.stored_state(), Some(state));
+}
+
+#[test]
+fn migrate_v3_preserves_the_fee_schedule_and_running_total() {
+    let t = TreasuryTest::with_legacy_v3_state();
+    t.client().migrate();
+
+    let schedule = t.client().get_fee_schedule();
+    assert_eq!(schedule.len(), 3);
+    assert_eq!(schedule.get(0u64), Some(50));
+    assert_eq!(schedule.get(1_000_000u64), Some(25));
+    assert_eq!(schedule.get(10_000_000u64), Some(10));
+
+    assert_eq!(t.client().total_collected(), 5_000);
+    assert_eq!(t.client().get_treasury(), t.treasury);
+}
+
+#[test]
+fn migrate_v3_seeds_the_reentrancy_lock() {
+    let t = TreasuryTest::with_legacy_v3_state();
+    t.client().migrate();
+
+    assert_eq!(t.read_storage::<bool>(&treasury::DataKey::Lock), Some(false));
+}
+
+#[test]
+fn contract_is_fully_operational_after_v3_migration() {
+    let t = TreasuryTest::with_legacy_v3_state();
+    t.client().migrate();
+
+    // Fee intake continues to accrue on the relocated ledger.
+    assert_eq!(t.client().collect_fee(&1_000_000, &t.outsider), 2_500);
+    assert_eq!(t.client().total_collected(), 5_000 + 2_500);
+
+    let state = t.client().get_state();
+    assert_eq!(state.total_balance, 9_000 + 2_500);
+    assert_eq!(state.reserved, 4_000);
+    assert_eq!(state.available, 5_000);
+
+    // Admin-gated mutations work end to end.
+    t.client().release_reserved(&4_000);
+    t.client().withdraw(&1_000);
+    let after = t.client().get_state();
+    assert_eq!(after.reserved, 0);
+    assert_eq!(after.available, 5_000 + 4_000 - 1_000);
+    assert_eq!(after.total_balance, 9_000 + 2_500 - 1_000);
 }
 
 // ── Guards ───────────────────────────────────────────────────────────────────

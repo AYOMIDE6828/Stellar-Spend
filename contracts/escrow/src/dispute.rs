@@ -5,7 +5,7 @@
 //! the lifecycle of a contested or time-locked deposit.
 
 use soroban_sdk::{contracttype, symbol_short, Address, Env, Map, String};
-use stellar_spend_shared::errors::ContractError;
+use stellar_spend_shared::{errors::ContractError, validation::require_string_len};
 
 use crate::storage::{load_deposits, require_admin};
 use crate::{
@@ -89,8 +89,22 @@ pub fn can_refund(env: &Env, deposit_id: u64) -> Result<bool, ContractError> {
     Ok(env.ledger().sequence() >= deposit.timeout_ledger)
 }
 
+/// Reject empty or over-length dispute strings with [`DisputeError::InvalidEvidence`].
+fn require_dispute_string(value: &String) -> Result<(), DisputeError> {
+    // `require_string_len` rejects empty strings as well as over-length ones;
+    // a dispute must always state a reason.
+    require_string_len(value, MAX_DISPUTE_STRING_LEN)
+        .map_err(|_| DisputeError::InvalidEvidence)
+}
+
 /// Dispute resolution handler
 pub struct DisputeHandler;
+
+/// Cap on caller-supplied dispute strings, mirroring the fee-manager pause reason.
+///
+/// Unbounded strings are a metering hazard once persisted and echoed into event
+/// topics (issue #1659).
+const MAX_DISPUTE_STRING_LEN: u32 = 128;
 
 impl DisputeHandler {
     /// Create a new dispute
@@ -102,6 +116,13 @@ impl DisputeHandler {
         reason: String,
         evidence: String,
     ) -> Result<Dispute, DisputeError> {
+        // The initiator must authorise their own dispute; without this anyone
+        // could open a dispute in another party's name (issue #1659).
+        initiator.require_auth();
+
+        require_dispute_string(&reason)?;
+        require_dispute_string(&evidence)?;
+
         // Check if dispute already exists
         if Self::dispute_exists(env, escrow_id) {
             return Err(DisputeError::AlreadyResolved);
@@ -274,8 +295,22 @@ impl DisputeHandler {
     }
 
     /// Authorize resolver
-    fn authorize_resolver(_env: &Env, resolver: &Address) -> Result<(), DisputeError> {
+    ///
+    /// Must be the stored settlement authority (admin). `require_auth()` alone
+    /// only proves control of the resolver's own keys, which let any address —
+    /// including a dispute party — resolve a dispute in its own favour. The
+    /// privilege check that the doc comments always promised is enforced here
+    /// (issue #1659).
+    fn authorize_resolver(env: &Env, resolver: &Address) -> Result<(), DisputeError> {
         resolver.require_auth();
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(DisputeError::Unauthorized)?;
+        if admin != resolver.clone() {
+            return Err(DisputeError::Unauthorized);
+        }
         Ok(())
     }
 

@@ -11,6 +11,11 @@ stellar-spend-shared = { workspace = true }
 # Self-dependency with `testutils` on, so `tests/` can reach `escrow::test_utils`.
 escrow = { path = ".", features = ["testutils"] }
 soroban-sdk = { workspace = true, features = ["testutils"] }
+# Property tests for the escrow amount/fee math (issue #1657).
+proptest = { workspace = true }
+# Cross-contract flow tests against fee-manager and treasury (issue #1658).
+fee-manager = { path = "../fee-manager", features = ["testutils"] }
+treasury = { path = "../treasury", features = ["testutils"] }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
@@ -21,6 +26,18 @@ crate-type = ["cdylib", "rlib"]
 [[test]]
 name = "dispute"
 path = "tests/dispute.rs"
+
+[[test]]
+name = "dispute_authorization"
+path = "tests/dispute_authorization.rs"
+
+[[test]]
+name = "fee_conservation_properties"
+path = "tests/fee_conservation_properties.rs"
+
+[[test]]
+name = "cross_contract_flows"
+path = "tests/cross_contract_flows.rs"
 
 [[test]]
 name = "network_integration"

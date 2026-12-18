@@ -91,17 +91,25 @@ test result.
 
 - File a P0 bug: "treasury `withdraw`/`_collect_fee_with_schedule` reference
   undefined `recipient`/`state` — crate does not compile" (findings #1, #2).
+  **Remediated**: the build-breaking tail was removed and `withdraw` rebuilt
+  with a working implementation.
 - File a P0/P1 bug: "treasury `withdraw`/`deposit`/`reserve`/
   `release_reserved` have no authorization check" — needs a decision on
   whether this contract is meant to be called only by an already-gated
   caller, or needs its own `require_auth`/admin/multisig check.
+  **Remediated in issue #1659**: `withdraw`, `reserve`, `release_reserved` and
+  `route_to_treasury` are now admin-gated; `deposit` and the fee-collection
+  paths stay permissionless intake by design. All ledger mutations also gained
+  a schema guard and a `DataKey::Lock` reentrancy guard (schema v4), and the
+  ledger itself moved from the string key `"state"` to `DataKey::State`. Tests
+  covering the authorization and reentrancy surface live in
+  `tests/authorization_and_reentrancy.rs` and `tests/unauthorized.rs`.
 - Once #1 is fixed and the crate builds, re-run `contracts/treasury/tests`
   before signing off on this review.
 
 ## Status
 
 - [x] Review documented — findings above
-- [ ] Tests passing — not run (see "Tests" section); crate likely doesn't
-  build in its current state
+- [ ] Tests passing — not run (see "Tests" section)
 - [ ] Code review passed — this is a self-review of the existing code, not
   an independent approval
