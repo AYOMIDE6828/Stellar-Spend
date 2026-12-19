@@ -19,3 +19,15 @@ testutils = ["soroban-sdk/testutils"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[[test]]
+name = "cross_contract"
+path = "tests/cross_contract.rs"
+
+[[test]]
+name = "unauthorized"
+path = "tests/unauthorized.rs"
+
+[[test]]
+name = "upgrade"
+path = "tests/upgrade.rs"

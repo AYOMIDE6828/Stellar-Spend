@@ -25,3 +25,7 @@ path = "tests/pause.rs"
 [[test]]
 name = "unauthorized"
 path = "tests/unauthorized.rs"
+
+[[test]]
+name = "sweep_batch"
+path = "tests/sweep_batch.rs"

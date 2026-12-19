@@ -39,8 +39,10 @@ pub mod pause;
 pub mod sweep;
 pub(crate) mod storage;
 
-use soroban_sdk::{contract, contractimpl, contractmeta, contracttype, symbol_short, Address, BytesN, Env, String};
+use soroban_sdk::{contract, contractimpl, contractmeta, contracttype, symbol_short, Address, BytesN, Env, String, Vec};
 use stellar_spend_shared::errors::ContractError;
+
+pub use sweep::MAX_SWEEP_BATCH_SIZE;
 
 contractmeta!(key = "version", val = "1.0.0");
 contractmeta!(key = "contract", val = "stellar-spend-scavenger");
@@ -214,6 +216,18 @@ impl ScavengerContract {
         storage::require_current_schema(&env)?;
         storage::require_not_paused(&env)?;
         sweep::reject_sweep(&env, entry_id)
+    }
+
+    /// Approve up to [`MAX_SWEEP_BATCH_SIZE`] pending entries in a single call.
+    /// Admin only.
+    ///
+    /// Non-pending ids in the list are silently skipped so a stale id list does
+    /// not abort the batch. Returns the number of entries actually swept.
+    /// Blocked while paused. Protected by a reentrancy lock.
+    pub fn sweep_batch(env: Env, entry_ids: Vec<u64>) -> Result<u32, ContractError> {
+        storage::require_current_schema(&env)?;
+        storage::require_not_paused(&env)?;
+        sweep::sweep_batch(&env, entry_ids)
     }
 
     /// Fetch a registered entry.
