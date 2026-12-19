@@ -555,8 +555,6 @@ function generate(): void {
  * Provides TypeScript interfaces and enums that mirror the public ABI of every
  * Soroban contract in the workspace.  Import these types instead of writing
  * hand-rolled equivalents so that contract changes surface as compile errors.
- *
- * Generated: ${new Date().toISOString()}
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

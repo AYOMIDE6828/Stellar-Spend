@@ -138,6 +138,7 @@ user's own wallet key management.
 | C-06 | Integer overflow on amount             | Tampering      | High     | `i128` arithmetic; `amount > 0` validated                         | ✅ Implemented      |
 | C-07 | Front-running on escrow release timing | Tampering      | Medium   | Settlement address is fixed at deposit time                       | ✅ By design        |
 | C-08 | Fee manager manipulation               | Tampering      | High     | Fee rates controlled by admin multi-sig                           | ✅ Addressed (#629) |
+| C-09 | Dispute resolved by arbitrary address (privilege escalation) | EoP | Critical | `authorize_resolver` now checks resolver equals stored admin | ✅ Fixed (#1659) |
 
 ### 5.3 Frontend / Wallet
 

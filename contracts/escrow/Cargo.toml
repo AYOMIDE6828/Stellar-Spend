@@ -10,7 +10,11 @@ stellar-spend-shared = { workspace = true }
 [dev-dependencies]
 # Self-dependency with `testutils` on, so `tests/` can reach `escrow::test_utils`.
 escrow = { path = ".", features = ["testutils"] }
+fee-manager = { path = "../fee-manager", features = ["testutils"] }
+treasury = { path = "../treasury", features = ["testutils"] }
+stellar-spend-shared = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { workspace = true }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
@@ -23,5 +27,13 @@ name = "dispute"
 path = "tests/dispute.rs"
 
 [[test]]
+name = "fuzz_amount"
+path = "tests/fuzz_amount.rs"
+
+[[test]]
 name = "network_integration"
 path = "tests/network_integration.rs"
+
+[[test]]
+name = "cross_contract_integration"
+path = "tests/cross_contract_integration.rs"

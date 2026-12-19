@@ -7,38 +7,36 @@
  * hand-rolled equivalents so that contract changes surface as compile errors.
  */
 
-// ── Shared error enum ─────────────────────────────────────────────────────────
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Error variants from `stellar-spend-shared::errors::ContractError`. */
 export enum ContractError {
-  Unauthorized             = 1,
-  InvalidAmount            = 2,
-  NotFound                 = 3,
-  AlreadyProcessed         = 4,
-  Expired                  = 5,
-  BelowThreshold           = 6,
-  Paused                   = 7,
-  Reentrant                = 8,
-  Overflow                 = 9,
-  ContractFault            = 10,
-  AlreadyInitialized       = 11,
-  NotInitialized           = 12,
-  MigrationRequired        = 13,
+  Unauthorized        = 1,
+  InvalidAmount       = 2,
+  NotFound            = 3,
+  AlreadyProcessed    = 4,
+  Expired             = 5,
+  BelowThreshold      = 6,
+  Paused              = 7,
+  Reentrant           = 8,
+  Overflow            = 9,
+  ContractFault       = 10,
+  AlreadyInitialized  = 11,
+  NotInitialized      = 12,
+  MigrationRequired   = 13,
   SchemaVersionUnsupported = 14,
-  SchemaAlreadyCurrent     = 15,
-  InvalidInput             = 16,
-  ArithmeticOverflow       = 17,
-  InsufficientBalance      = 18,
+  SchemaAlreadyCurrent = 15,
+  InvalidInput        = 16,
+  ArithmeticOverflow  = 17,
+  InsufficientBalance = 18,
 }
-
-// ── Shared domain types ───────────────────────────────────────────────────────
 
 /** Status of an escrow deposit. */
 export enum EscrowStatus {
-  Pending   = 'Pending',
-  Active    = 'Active',
-  Disputed  = 'Disputed',
-  Resolved  = 'Resolved',
+  Pending  = 'Pending',
+  Active   = 'Active',
+  Disputed = 'Disputed',
+  Resolved = 'Resolved',
   Cancelled = 'Cancelled',
 }
 
@@ -62,45 +60,46 @@ export enum SweepStatus {
 
 /** A scavenger sweep-target entry (schema v1). */
 export interface ScavengerEntry {
-  asset:        string;
-  amount:       bigint;
-  destination:  string;
-  operator:     string;
-  registeredAt: number;
-  status:       SweepStatus;
+  asset:          string;
+  amount:         bigint;
+  destination:    string;
+  operator:       string;
+  registeredAt:   number;
+  status:         SweepStatus;
 }
 
-// ── Escrow ────────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────────
+// Escrow — Holds deposit intents for the bridge off-ramp settlement flow. Tracks pending, resolved, disputed, and cancelled states.
+// ────────────────────────────────────────────────────────────────────────────
 
 /** Current schema version for the Escrow contract. */
 export const ESCROW_SCHEMA_VERSION = 2 as const;
 
 /** Entrypoint names for the Escrow contract. */
 export enum EscrowEntrypoint {
-  Init          = 'init',
-  Deposit       = 'deposit',
-  Release       = 'release',
-  Refund        = 'refund',
-  GetDeposit    = 'get_deposit',
-  SetTimeout    = 'set_timeout',
-  CanRefund     = 'can_refund',
+  Init = 'init',
+  Deposit = 'deposit',
+  Release = 'release',
+  Refund = 'refund',
+  GetDeposit = 'get_deposit',
+  SetTimeout = 'set_timeout',
+  CanRefund = 'can_refund',
   SchemaVersion = 'schema_version',
-  Upgrade       = 'upgrade',
-  Migrate       = 'migrate',
+  Upgrade = 'upgrade',
+  Migrate = 'migrate',
 }
 
 /** Client interface for the Escrow contract (schema v2). */
 export interface EscrowContractClient {
-  /** Initialise the escrow with its settlement authority. Rejects a second call. */
+  /**
+   * Initialise the escrow with its settlement authority. Rejects a second call.
+   */
   init(settlementAuthority: string): Promise<void>;
 
-  /** Record a deposit and return its numeric id. */
-  deposit(
-    depositor: string,
-    amount: bigint,
-    bridgeAddress: string,
-    feeBps: number,
-  ): Promise<bigint>;
+  /**
+   * Record a deposit and return its numeric id.
+   */
+  deposit(depositor: string, amount: bigint, bridgeAddress: string, feeBps: number): Promise<bigint>;
 
   /**
    * Release a deposit to the recipient. Settlement authority only.
@@ -108,10 +107,14 @@ export interface EscrowContractClient {
    */
   release(depositId: bigint, recipient: string): Promise<bigint>;
 
-  /** Refund a deposit to its depositor once the timeout ledger has passed. */
+  /**
+   * Refund a deposit to its depositor once the timeout ledger has passed.
+   */
   refund(depositId: bigint): Promise<bigint>;
 
-  /** Fetch a deposit record. Read-only. */
+  /**
+   * Fetch a deposit record. Read-only.
+   */
   getDeposit(depositId: bigint): Promise<EscrowDeposit>;
 
   /**
@@ -120,10 +123,14 @@ export interface EscrowContractClient {
    */
   setTimeout(timeoutLedgers: number): Promise<void>;
 
-  /** Whether refund() would currently succeed for this deposit. */
+  /**
+   * Whether refund() would currently succeed for this deposit.
+   */
   canRefund(depositId: bigint): Promise<boolean>;
 
-  /** Report the stored schema version. */
+  /**
+   * Report the stored schema version.
+   */
   schemaVersion(): Promise<number>;
 
   /**
@@ -139,29 +146,33 @@ export interface EscrowContractClient {
   migrate(): Promise<number>;
 }
 
-// ── FeeManager ────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────────
+// FeeManager — Fee calculation and emergency circuit breaker.
+// ────────────────────────────────────────────────────────────────────────────
 
 /** Current schema version for the FeeManager contract. */
-export const FEE_MANAGER_SCHEMA_VERSION = 2 as const;
+export const FEEMANAGER_SCHEMA_VERSION = 2 as const;
 
 /** Entrypoint names for the FeeManager contract. */
 export enum FeeManagerEntrypoint {
-  Init                = 'init',
-  Pause               = 'pause',
-  Unpause             = 'unpause',
-  IsPaused            = 'is_paused',
-  CalculateFee        = 'calculate_fee',
+  Init = 'init',
+  Pause = 'pause',
+  Unpause = 'unpause',
+  IsPaused = 'is_paused',
+  CalculateFee = 'calculate_fee',
   CalculateDefaultFee = 'calculate_default_fee',
-  DefaultRate         = 'default_rate',
-  SetDefaultRate      = 'set_default_rate',
-  SchemaVersion       = 'schema_version',
-  Upgrade             = 'upgrade',
-  Migrate             = 'migrate',
+  DefaultRate = 'default_rate',
+  SetDefaultRate = 'set_default_rate',
+  SchemaVersion = 'schema_version',
+  Upgrade = 'upgrade',
+  Migrate = 'migrate',
 }
 
 /** Client interface for the FeeManager contract (schema v2). */
 export interface FeeManagerContractClient {
-  /** Initialise the fee manager with an admin and starting fee rate. */
+  /**
+   * Initialise the fee manager with an admin and starting fee rate.
+   */
   init(admin: string, defaultFeeBp: number): Promise<void>;
 
   /**
@@ -176,7 +187,9 @@ export interface FeeManagerContractClient {
    */
   unpause(): Promise<void>;
 
-  /** Whether the circuit breaker is currently tripped. */
+  /**
+   * Whether the circuit breaker is currently tripped.
+   */
   isPaused(): Promise<boolean>;
 
   /**
@@ -191,7 +204,9 @@ export interface FeeManagerContractClient {
    */
   calculateDefaultFee(amount: bigint): Promise<bigint>;
 
-  /** The configured default fee rate in basis points. */
+  /**
+   * The configured default fee rate in basis points.
+   */
   defaultRate(): Promise<number>;
 
   /**
@@ -200,7 +215,9 @@ export interface FeeManagerContractClient {
    */
   setDefaultRate(feeBp: number): Promise<void>;
 
-  /** Report the stored schema version. */
+  /**
+   * Report the stored schema version.
+   */
   schemaVersion(): Promise<number>;
 
   /**
@@ -216,36 +233,48 @@ export interface FeeManagerContractClient {
   migrate(): Promise<number>;
 }
 
-// ── MultisigAuthority ─────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────────
+// MultisigAuthority — Threshold-based multisig governance for high-value operations.
+// ────────────────────────────────────────────────────────────────────────────
 
 /** Current schema version for the MultisigAuthority contract. */
-export const MULTISIG_AUTHORITY_SCHEMA_VERSION = 1 as const;
+export const MULTISIGAUTHORITY_SCHEMA_VERSION = 1 as const;
 
 /** Entrypoint names for the MultisigAuthority contract. */
 export enum MultisigAuthorityEntrypoint {
-  Init          = 'init',
-  Propose       = 'propose',
-  Sign          = 'sign',
-  Execute       = 'execute',
+  Init = 'init',
+  Propose = 'propose',
+  Sign = 'sign',
+  Execute = 'execute',
   SchemaVersion = 'schema_version',
-  Upgrade       = 'upgrade',
+  Upgrade = 'upgrade',
 }
 
 /** Client interface for the MultisigAuthority contract (schema v1). */
 export interface MultisigAuthorityContractClient {
-  /** Initialise the multisig with signers and quorum threshold. */
+  /**
+   * Initialise the multisig with signers and quorum threshold.
+   */
   init(signers: string[], threshold: number, highValueLimit: bigint): Promise<void>;
 
-  /** Submit a proposal. The proposer must be a registered signer. */
+  /**
+   * Submit a proposal. The proposer must be a registered signer.
+   */
   propose(proposer: string, payloadHash: Uint8Array, expiryLedger: number): Promise<bigint>;
 
-  /** Add a signature to an open proposal. */
+  /**
+   * Add a signature to an open proposal.
+   */
   sign(signer: string, proposalId: bigint): Promise<void>;
 
-  /** Execute a proposal that has reached quorum. */
+  /**
+   * Execute a proposal that has reached quorum.
+   */
   execute(proposalId: bigint): Promise<void>;
 
-  /** Report the stored schema version. */
+  /**
+   * Report the stored schema version.
+   */
   schemaVersion(): Promise<number>;
 
   /**
@@ -255,27 +284,33 @@ export interface MultisigAuthorityContractClient {
   upgrade(newWasmHash: Uint8Array): Promise<void>;
 }
 
-// ── Treasury ──────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────────
+// Treasury — On-chain treasury for tiered fee collection and controlled disbursement.
+// ────────────────────────────────────────────────────────────────────────────
 
 /** Current schema version for the Treasury contract. */
 export const TREASURY_SCHEMA_VERSION = 1 as const;
 
 /** Entrypoint names for the Treasury contract. */
 export enum TreasuryEntrypoint {
-  Init          = 'init',
-  Deposit       = 'deposit',
-  Withdraw      = 'withdraw',
-  Balance       = 'balance',
+  Init = 'init',
+  Deposit = 'deposit',
+  Withdraw = 'withdraw',
+  Balance = 'balance',
   SchemaVersion = 'schema_version',
-  Upgrade       = 'upgrade',
+  Upgrade = 'upgrade',
 }
 
 /** Client interface for the Treasury contract (schema v1). */
 export interface TreasuryContractClient {
-  /** Initialise the treasury. */
+  /**
+   * Initialise the treasury.
+   */
   init(admin: string, token: string): Promise<void>;
 
-  /** Accept a deposit into the treasury. */
+  /**
+   * Accept a deposit into the treasury.
+   */
   deposit(from: string, amount: bigint): Promise<void>;
 
   /**
@@ -284,10 +319,14 @@ export interface TreasuryContractClient {
    */
   withdraw(to: string, amount: bigint): Promise<void>;
 
-  /** Current treasury balance. */
+  /**
+   * Current treasury balance.
+   */
   balance(): Promise<bigint>;
 
-  /** Report the stored schema version. */
+  /**
+   * Report the stored schema version.
+   */
   schemaVersion(): Promise<number>;
 
   /**
@@ -297,30 +336,34 @@ export interface TreasuryContractClient {
   upgrade(newWasmHash: Uint8Array): Promise<void>;
 }
 
-// ── Scavenger (issue #1737) ───────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────────
+// Scavenger — Registry and sweep lifecycle for unclaimed on-chain assets (issue #1737).
+// ────────────────────────────────────────────────────────────────────────────
 
 /** Current schema version for the Scavenger contract. */
 export const SCAVENGER_SCHEMA_VERSION = 1 as const;
 
 /** Entrypoint names for the Scavenger contract. */
 export enum ScavengerEntrypoint {
-  Init           = 'init',
-  Pause          = 'pause',
-  Unpause        = 'unpause',
-  IsPaused       = 'is_paused',
+  Init = 'init',
+  Pause = 'pause',
+  Unpause = 'unpause',
+  IsPaused = 'is_paused',
   GetPauseReason = 'get_pause_reason',
-  Register       = 'register',
-  ApproveSweep   = 'approve_sweep',
-  RejectSweep    = 'reject_sweep',
-  GetEntry       = 'get_entry',
-  SchemaVersion  = 'schema_version',
-  Upgrade        = 'upgrade',
-  Migrate        = 'migrate',
+  Register = 'register',
+  ApproveSweep = 'approve_sweep',
+  RejectSweep = 'reject_sweep',
+  GetEntry = 'get_entry',
+  SchemaVersion = 'schema_version',
+  Upgrade = 'upgrade',
+  Migrate = 'migrate',
 }
 
 /** Client interface for the Scavenger contract (schema v1). */
 export interface ScavengerContractClient {
-  /** Initialise the scavenger with its admin. */
+  /**
+   * Initialise the scavenger with its admin.
+   */
   init(admin: string): Promise<void>;
 
   /**
@@ -335,22 +378,21 @@ export interface ScavengerContractClient {
    */
   unpause(): Promise<void>;
 
-  /** Whether the contract is currently paused. */
+  /**
+   * Whether the contract is currently paused.
+   */
   isPaused(): Promise<boolean>;
 
-  /** The human-readable pause reason, or empty string when not paused. */
+  /**
+   * The human-readable pause reason, or empty string when not paused.
+   */
   getPauseReason(): Promise<string>;
 
   /**
    * Register a sweep-target entry and return its id. Blocked while paused.
    * @pausable
    */
-  register(
-    operator: string,
-    asset: string,
-    amount: bigint,
-    destination: string,
-  ): Promise<bigint>;
+  register(operator: string, asset: string, amount: bigint, destination: string): Promise<bigint>;
 
   /**
    * Approve and mark an entry as swept. Admin only. Blocked while paused.
@@ -364,10 +406,14 @@ export interface ScavengerContractClient {
    */
   rejectSweep(entryId: bigint): Promise<void>;
 
-  /** Fetch a registered entry. Read-only; always permitted. */
+  /**
+   * Fetch a registered entry. Read-only; always permitted.
+   */
   getEntry(entryId: bigint): Promise<ScavengerEntry>;
 
-  /** Report the stored schema version. */
+  /**
+   * Report the stored schema version.
+   */
   schemaVersion(): Promise<number>;
 
   /**
@@ -382,8 +428,6 @@ export interface ScavengerContractClient {
    */
   migrate(): Promise<number>;
 }
-
-// ── Workspace index ───────────────────────────────────────────────────────────
 
 /** All contract crate names in the workspace. */
 export const WORKSPACE_CONTRACTS = [

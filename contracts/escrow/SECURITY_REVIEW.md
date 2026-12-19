@@ -89,5 +89,7 @@ of this review.
 ## Status
 
 - [x] Review documented — findings above, including two CRITICAL items
+- [x] Finding #2 fixed — `authorize_resolver` now verifies the resolver equals the stored admin
+- [ ] Finding #3 (stuck-fund) — tracked separately; `DisputeHandler` resolution paths do not move tokens
 - [ ] Tests passing — not run
 - [ ] Code review passed — self-review only

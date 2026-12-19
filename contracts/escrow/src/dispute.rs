@@ -273,8 +273,16 @@ impl DisputeHandler {
         disputes.get(escrow_id)
     }
 
-    /// Authorize resolver
-    fn authorize_resolver(_env: &Env, resolver: &Address) -> Result<(), DisputeError> {
+    /// Authorize resolver — the resolver must be the stored settlement authority.
+    fn authorize_resolver(env: &Env, resolver: &Address) -> Result<(), DisputeError> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&crate::DataKey::Admin)
+            .ok_or(DisputeError::Unauthorized)?;
+        if *resolver != admin {
+            return Err(DisputeError::Unauthorized);
+        }
         resolver.require_auth();
         Ok(())
     }
