@@ -1,7 +1,5 @@
 import { http, HttpResponse } from 'msw';
-import { createQuoteFactory } from '../test-helpers';
-
-const quoteFactory = createQuoteFactory();
+import { makeQuote } from '../factories';
 
 // ============================================================================
 // PAYCREST API MOCKS (backed by fixtures)
@@ -133,7 +131,7 @@ export const stellarHandlers = [
 
 export const offrampHandlers = [
   http.post('/api/offramp/quote', () => {
-    return HttpResponse.json(quoteFactory.create());
+    return HttpResponse.json(makeQuote());
   }),
 
   http.get('/api/offramp/currencies', () => {
@@ -183,21 +181,96 @@ export const offrampHandlers = [
 ];
 
 // ============================================================================
-// ERROR SCENARIO MOCKS (backed by fixtures)
+// PAYCREST FAILURE HANDLERS — use with server.use() inside a test
+// ============================================================================
+
+/**
+ * Override handlers that make Paycrest return specific error responses.
+ * Use with `server.use(paycrestFailureHandlers.invalidAmount)` inside a test.
+ */
+export const paycrestFailureHandlers = {
+  /** POST /sender/orders → 400 invalid amount */
+  invalidAmount: http.post('https://api.paycrest.io/v1/sender/orders', () =>
+    HttpResponse.json(paycrestErrors.invalid_amount.body, {
+      status: paycrestErrors.invalid_amount.status,
+    }),
+  ),
+
+  /** POST /sender/orders → 401 unauthorized */
+  unauthorized: http.post('https://api.paycrest.io/v1/sender/orders', () =>
+    HttpResponse.json(paycrestErrors.unauthorized.body, {
+      status: paycrestErrors.unauthorized.status,
+    }),
+  ),
+
+  /** GET /sender/orders/:orderId → 404 order not found */
+  orderNotFound: http.get('https://api.paycrest.io/v1/sender/orders/:orderId', () =>
+    HttpResponse.json(paycrestErrors.order_not_found.body, {
+      status: paycrestErrors.order_not_found.status,
+    }),
+  ),
+
+  /** GET /rates/:token/:amount/:currency → 429 rate limit */
+  rateLimited: http.get('https://api.paycrest.io/v1/rates/:token/:amount/:currency', () =>
+    HttpResponse.json(paycrestErrors.rate_limit.body, {
+      status: paycrestErrors.rate_limit.status,
+    }),
+  ),
+
+  /** POST /sender/orders → 500 server error */
+  serverError: http.post('https://api.paycrest.io/v1/sender/orders', () =>
+    HttpResponse.json(paycrestErrors.server_error.body, {
+      status: paycrestErrors.server_error.status,
+    }),
+  ),
+};
+
+// ============================================================================
+// ALLBRIDGE FAILURE HANDLERS — use with server.use() inside a test
+// ============================================================================
+
+/**
+ * Override handlers that make Allbridge return specific error responses.
+ * Use with `server.use(allbridgeFailureHandlers.timeout)` inside a test.
+ */
+export const allbridgeFailureHandlers = {
+  /** POST /build-tx → 504 gateway timeout */
+  timeout: http.post('https://api.allbridge.io/v1/build-tx', () =>
+    HttpResponse.json(allbridgeErrorsData.timeout.body, {
+      status: allbridgeErrorsData.timeout.status,
+    }),
+  ),
+
+  /** POST /bridge-quote → 400 invalid amount */
+  invalidAmount: http.post('https://api.allbridge.io/v1/bridge-quote', () =>
+    HttpResponse.json(allbridgeErrorsData.invalid_amount.body, {
+      status: allbridgeErrorsData.invalid_amount.status,
+    }),
+  ),
+
+  /** GET /chains → 503 bridge unavailable */
+  bridgeUnavailable: http.get('https://api.allbridge.io/v1/chains', () =>
+    HttpResponse.json(allbridgeErrorsData.bridge_unavailable.body, {
+      status: allbridgeErrorsData.bridge_unavailable.status,
+    }),
+  ),
+
+  /** POST /build-tx → 429 rate limit */
+  rateLimited: http.post('https://api.allbridge.io/v1/build-tx', () =>
+    HttpResponse.json(allbridgeErrorsData.rate_limit.body, {
+      status: allbridgeErrorsData.rate_limit.status,
+    }),
+  ),
+};
+
+// ============================================================================
+// ERROR SCENARIO MOCKS (backed by fixtures) — legacy named exports kept for
+// backward compatibility with existing test files
 // ============================================================================
 
 export const errorHandlers = {
-  paycrestError: http.post('https://api.paycrest.io/v1/sender/orders', () => {
-    return HttpResponse.json(paycrestErrors.invalid_amount.body, {
-      status: paycrestErrors.invalid_amount.status,
-    });
-  }),
-
-  allbridgeTimeout: http.post('https://api.allbridge.io/v1/build-tx', () => {
-    return HttpResponse.json(allbridgeErrorsData.timeout.body, {
-      status: allbridgeErrorsData.timeout.status,
-    });
-  }),
+  paycrestError: paycrestFailureHandlers.invalidAmount,
+  allbridgeTimeout: allbridgeFailureHandlers.timeout,
 
   stellarNotFound: http.get('https://horizon.stellar.org/accounts/:address', () => {
     return HttpResponse.json({ error: 'Account not found' }, { status: 404 });

@@ -10,7 +10,7 @@ stellar-spend-shared = { workspace = true }
 [dev-dependencies]
 fee-manager = { path = ".", features = ["testutils"] }
 soroban-sdk = { workspace = true, features = ["testutils"] }
-proptest = "1.11"
+proptest = { workspace = true }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
@@ -19,7 +19,19 @@ testutils = ["soroban-sdk/testutils"]
 name = "integration"
 path = "tests/integration.rs"
 
-[profile.release]
-opt-level = "z"
-lto = true
-strip = true
+[[test]]
+name = "admin_fee_cap"
+path = "tests/admin_fee_cap.rs"
+
+[[test]]
+name = "unauthorized"
+path = "tests/unauthorized.rs"
+
+[[test]]
+name = "upgrade"
+path = "tests/upgrade.rs"
+
+[[test]]
+name = "benchmarks"
+path = "tests/benchmarks.rs"
+required-features = ["testutils"]
