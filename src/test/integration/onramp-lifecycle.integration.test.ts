@@ -10,7 +10,7 @@
  * - Database state consistency across lifecycle
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { OnrampState, OnrampWebhookPayload } from '@/lib/onramp';
 
 // Mock implementation of onramp service for testing
@@ -250,12 +250,14 @@ describe('Onramp Transaction Lifecycle - Integration Tests', () => {
       expect(initial!.createdAt).toBe(createdAt);
 
       // Add delays to ensure updatedAt changes
-      await new Promise((r) => setTimeout(r, 5));
+      vi.useFakeTimers();
+      vi.advanceTimersByTime(5);
       db.updateOrder(orderId, { state: 'quoted' });
-      await new Promise((r) => setTimeout(r, 5));
+      vi.advanceTimersByTime(5);
       db.updateOrder(orderId, { state: 'order_created' });
-      await new Promise((r) => setTimeout(r, 5));
+      vi.advanceTimersByTime(5);
       db.updateOrder(orderId, { state: 'deposit_pending' });
+      vi.useRealTimers();
 
       const current = db.getOrder(orderId);
       expect(current!.quoteId).toBe(quoteId); // Unchanged
@@ -633,7 +635,9 @@ describe('Onramp Transaction Lifecycle - Integration Tests', () => {
       ];
 
       for (const update of updates) {
-        await new Promise((r) => setTimeout(r, 2));
+        vi.useFakeTimers();
+        vi.advanceTimersByTime(2);
+        vi.useRealTimers();
         db.updateOrder(orderId, update);
       }
 

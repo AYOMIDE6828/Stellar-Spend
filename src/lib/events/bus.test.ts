@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../logger', () => ({
   logger: {
@@ -132,16 +132,20 @@ describe('eventBus (#1633)', () => {
     });
 
     it('waits for asynchronous handlers before resolving', async () => {
+      vi.useFakeTimers();
       const order: string[] = [];
       eventBus.on('transaction.completed', async () => {
         await new Promise((r) => setTimeout(r, 5));
         order.push('slow');
       });
 
-      await eventBus.emit('transaction.completed', { id: 'tx-4' });
+      const emitPromise = eventBus.emit('transaction.completed', { id: 'tx-4' });
+      await vi.runAllTimersAsync();
+      await emitPromise;
       order.push('after-emit');
 
       expect(order).toEqual(['slow', 'after-emit']);
+      vi.useRealTimers();
     });
   });
 
