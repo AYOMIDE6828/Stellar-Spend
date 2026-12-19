@@ -5,5 +5,7 @@ export {
   stellarHandlers,
   offrampHandlers,
   errorHandlers,
+  paycrestFailureHandlers,
+  allbridgeFailureHandlers,
 } from './handlers';
 export * from './stellar-mock-service';
